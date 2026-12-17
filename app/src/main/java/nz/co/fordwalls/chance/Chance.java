@@ -35,11 +35,12 @@ final class Chance {
         if(result.isEmpty() || result.size()>500)throw new IllegalArgumentException("Enter 1–500 items, one per line");
         return result;
     }
-    static int weighted(List<Double> weights) {
+    static int weighted(List<Double> weights) {return weighted(weights,RNG);}
+    static int weighted(List<Double> weights, Random rng) {
         double total=0;
         for(double w:weights){if(!Double.isFinite(w)||w<=0) throw new IllegalArgumentException("Weights must be positive");total+=w;}
         if(!Double.isFinite(total)||total<=0)throw new IllegalArgumentException("Invalid weights");
-        double r=RNG.nextDouble()*total;
+        double r=rng.nextDouble()*total;
         for(int i=0;i<weights.size();i++){r-=weights.get(i);if(r<0)return i;}
         return weights.size()-1;
     }

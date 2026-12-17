@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
         switch(destination){
             case "Home":home();break;case "Timers":timersPage();break;case "History":historyPage();break;case "Settings":settingsPage();break;
             case "Number":numberTool();break;case "Dice":diceTool();break;case "Wheel":wheelTool();break;
-            case "Picker":listTool("Picker");break;case "Shuffle":listTool("Shuffle");break;case "Teams":listTool("Teams");break;
+            case "Picker":pickerTool();break;case "Shuffle":listTool("Shuffle");break;case "Teams":listTool("Teams");break;
             case "Coin":coinTool();break;case "Colours":colourTool();break;case "Cards":cardTool();break;
         }
     }
@@ -305,7 +305,8 @@ public class MainActivity extends Activity {
         LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
         String[] split=weighted?original.split("\\|",-1):new String[]{original};
         EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
-        EditText weightField=weighted?field(body,"Weight (1 = normal chance)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        EditText weightField=weighted?field(body,"Weight (1 = normal chance; 0 = disabled)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        if(weightField!=null)weightField.setSelectAllOnFocus(true);
         TextView addedStatus=adding?text("Type an item, then press Enter or Add. Press Done when finished.",13,MUTED,false):null;
         if(adding)body.addView(addedStatus);
         TextView preview=template?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
@@ -328,15 +329,14 @@ public class MainActivity extends Activity {
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
         final int[] added={0};
-        entry.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        if(adding)entry.setImeActionLabel("Add",EditorInfo.IME_ACTION_DONE);
+        entry.setImeOptions((weighted?EditorInfo.IME_ACTION_NEXT:EditorInfo.IME_ACTION_DONE)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        if(adding&&!weighted)entry.setImeActionLabel("Add",EditorInfo.IME_ACTION_DONE);
         Runnable submit=()->{try{
             String value=val(entry);if(value.isEmpty()||value.contains("\n")||value.contains("\r"))throw new IllegalArgumentException("Enter a single, non-empty item");
             if(template)Templates.validate(value);
             if(weighted){
                 if(value.contains("|"))throw new IllegalArgumentException("Use a label without |");
-                double w;try{w=Double.parseDouble(val(weightField));}catch(NumberFormatException e){throw new IllegalArgumentException("Enter a positive weight");}
-                if(!Double.isFinite(w)||w<=0||w>1000000000)throw new IllegalArgumentException("Enter a positive weight up to one billion");
+                double w=Picker.weight(val(weightField));
                 if(w!=1)value+=" | "+Double.toString(w);
             }
             accepted.accept(value);
@@ -353,11 +353,10 @@ public class MainActivity extends Activity {
         TextView.OnEditorActionListener enter=(view,actionId,event)->{
             if(event!=null){
                 if(event.getKeyCode()!=KeyEvent.KEYCODE_ENTER&&event.getKeyCode()!=KeyEvent.KEYCODE_NUMPAD_ENTER)return false;
-                if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)submit.run();
-                return true;
-            }
-            if(actionId==EditorInfo.IME_ACTION_DONE||actionId==EditorInfo.IME_ACTION_GO||actionId==EditorInfo.IME_NULL){submit.run();return true;}
-            return false;
+                if(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0)return true;
+            }else if(actionId!=EditorInfo.IME_ACTION_DONE&&actionId!=EditorInfo.IME_ACTION_GO&&actionId!=EditorInfo.IME_ACTION_NEXT&&actionId!=EditorInfo.IME_NULL)return false;
+            if(weighted&&view==entry){weightField.requestFocus();weightField.selectAll();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(weightField,InputMethodManager.SHOW_IMPLICIT);return true;}
+            submit.run();return true;
         };
         entry.setOnEditorActionListener(enter);
         if(weightField!=null){weightField.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);weightField.setOnEditorActionListener(enter);}
@@ -388,12 +387,16 @@ public class MainActivity extends Activity {
         void remove(int index){entries.remove(index);render();changed.run();}
         void manage(){
             if(entries.isEmpty())return;
+            ArrayList<String> labels=new ArrayList<>(entries);
+            if(weighted){double total=0;for(String e:entries)try{total+=parseWeight(e);}catch(IllegalArgumentException ignored){}
+                for(int i=0;i<entries.size();i++)try{double w=parseWeight(entries.get(i));labels.set(i,entries.get(i).split("\\|",-1)[0].trim()+" • Weight "+Picker.weightText(w)+" • "+Picker.percentage(total>0?w/total:0));}catch(IllegalArgumentException ignored){}
+            }
             new AlertDialog.Builder(MainActivity.this).setTitle("Manage "+singular+"s")
-                .setItems(entries.toArray(new String[0]),(dialog,index)->new AlertDialog.Builder(MainActivity.this).setTitle(entries.get(index))
+                .setItems(labels.toArray(new String[0]),(dialog,index)->new AlertDialog.Builder(MainActivity.this).setTitle(entries.get(index))
                     .setItems(new String[]{"Edit","Remove"},(d,w)->{if(w==0)edit(index);else remove(index);}).show()).setNegativeButton("Close",null).show();
         }
         void bulk(){
-            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,"One entry per line",raw());
+            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,weighted?"One option per line — label | weight":"One entry per line",raw());
             AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();
             dlg.getButton(-1).setOnClickListener(v->{try{
                 ArrayList<String> list=new ArrayList<>();for(String s:val(e).split("\\r?\\n"))if(!s.trim().isEmpty())list.add(s.trim());
@@ -405,8 +408,12 @@ public class MainActivity extends Activity {
         void render(){
             rows.removeAllViews();
             if(entries.isEmpty()){TextView empty=text("No "+singular+"s added",14,MUTED,false);rows.addView(empty);}
+            double total=0;if(weighted)for(String e:entries)try{total+=parseWeight(e);}catch(IllegalArgumentException ignored){}
             for(int i=0;i<Math.min(entries.size(),4);i++){
-                final int idx=i;LinearLayout r=row();r.setPadding(dp(10),dp(5),dp(5),dp(5));r.setBackground(bg(FIELD,12));TextView label=text(entries.get(i),15,TEXT,false);label.setMaxLines(3);weight(r,label);Button edit=button("Edit",false,()->edit(idx));edit.setEnabled(enabled);r.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(r);Button del=button("×",false,()->remove(idx));del.setContentDescription("Remove "+singular+" "+(i+1));del.setEnabled(enabled);r.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(r);space(rows,6);
+                final int idx=i;LinearLayout r=row();r.setPadding(dp(10),dp(5),dp(5),dp(5));r.setBackground(bg(FIELD,12));
+                LinearLayout labelBlock=col();String raw=entries.get(i);TextView label=text(weighted?raw.split("\\|",-1)[0].trim():raw,15,TEXT,false);label.setMaxLines(3);labelBlock.addView(label);
+                if(weighted)try{double w=parseWeight(raw);labelBlock.addView(text("Weight "+Picker.weightText(w)+" • "+Picker.percentage(total>0?w/total:0),12,MUTED,false));}catch(IllegalArgumentException ex){labelBlock.addView(text("Invalid weight",12,MUTED,false));}
+                weight(r,labelBlock);Button edit=button("Edit",false,()->edit(idx));edit.setEnabled(enabled);r.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(r);Button del=button("×",false,()->remove(idx));del.setContentDescription("Remove "+singular+" "+(i+1));del.setEnabled(enabled);r.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(r);space(rows,6);
             }
             if(entries.size()>4){Button more=button("Manage all ("+entries.size()+")",false,this::manage);more.setEnabled(enabled);rows.addView(more);}
             LinearLayout actions=row();rows.addView(actions);Button add=button("+ Add "+singular,false,()->edit(-1));add.setEnabled(enabled&&entries.size()<limit);weight(actions,add);spaceHorizontal(actions);Button editAll=button("Edit list",false,this::bulk);editAll.setEnabled(enabled);weight(actions,editAll);
@@ -415,7 +422,7 @@ public class MainActivity extends Activity {
     private double parseWeight(String item){
         String[] p=item.split("\\|",-1);
         if(p.length>2||p[0].trim().isEmpty())throw new IllegalArgumentException("Enter a label and optional weight");
-        try{double w=p.length==2?Double.parseDouble(p[1].trim()):1;if(!Double.isFinite(w)||w<=0||w>1000000000)throw new NumberFormatException();return w;}catch(NumberFormatException e){throw new IllegalArgumentException("Weights must be positive");}
+        return p.length==2?Picker.weight(p[1]):1;
     }
     private void timerEditor(JSONObject old){
         show("Edit timer");heading(content,old==null?"New timer":"Edit timer","");
@@ -649,34 +656,195 @@ public class MainActivity extends Activity {
         }
     }
     private void wheelTool(){
-        heading(content,"Spin the wheel","Let the pointer make the decision.");LinearLayout c=card(content);
+        heading(content,"Spin the wheel","Edit an option to set its relative weight. Higher weights get larger slices and better chances.");LinearLayout c=card(content);
         EntryEditor entries=new EntryEditor(c,saved("wheel.entries","Option A\nOption B\nOption C"),"option",false,true,100);
         CheckBox remove=check(c,"Remove winner after spin",false);WheelView wheel=new WheelView();c.addView(wheel,new LinearLayout.LayoutParams(-1,dp(270)));
-        Runnable updateWheel=()->{ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();for(String item:entries.entries){try{weights.add(parseWeight(item));names.add(item.split("\\|",-1)[0].trim());}catch(IllegalArgumentException ignored){}}if(!names.isEmpty())wheel.setSegments(names,weights);else wheel.setSegments(Arrays.asList("Add an option"),Arrays.asList(1.0));wheel.rotation=0;wheel.invalidate();remember("wheel.entries",entries.raw());};entries.changed=updateWheel;updateWheel.run();
+        Runnable updateWheel=()->{ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();for(String item:entries.entries){try{double w=parseWeight(item);if(w>0){weights.add(w);names.add(item.split("\\|",-1)[0].trim());}}catch(IllegalArgumentException ignored){}}if(!names.isEmpty())wheel.setSegments(names,weights);else wheel.setSegments(Arrays.asList("Add a positive weight"),Arrays.asList(1.0));wheel.rotation=0;wheel.invalidate();remember("wheel.entries",entries.raw());};entries.changed=updateWheel;updateWheel.run();
         TextView outcome=resultBox(c);Button spin=button("Spin",true,()->{});space(c,10);c.addView(spin);
         spin.setOnClickListener(v->{try{
             List<String> raw=Chance.lines(entries.raw());if(raw.size()>100)throw new IllegalArgumentException("Maximum 100 wheel entries");
-            ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();
-            for(String item:raw){String[] p=item.split("\\|",-1);names.add(p[0].trim());weights.add(parseWeight(item));}
+            ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();ArrayList<Integer> indices=new ArrayList<>();
+            for(int i=0;i<raw.size();i++){String item=raw.get(i);double w=parseWeight(item);if(w>0){names.add(item.split("\\|",-1)[0].trim());weights.add(w);indices.add(i);}}
+            if(names.isEmpty())throw new IllegalArgumentException("Give at least one option a positive weight");
             int winner=Chance.weighted(weights);double total=0,before=0;for(int i=0;i<weights.size();i++){if(i<winner)before+=weights.get(i);total+=weights.get(i);}
             float target=(float)(360-(before+weights.get(winner)/2)/total*360);float current=wheel.rotation%360;float delta=(target-current+360)%360;
             wheel.setSegments(names,weights);spin.setEnabled(false);entries.setEnabled(false);
             android.animation.ValueAnimator anim=android.animation.ValueAnimator.ofFloat(wheel.rotation,wheel.rotation+1440+delta);anim.setDuration(2200);anim.setInterpolator(new DecelerateInterpolator());anim.addUpdateListener(a->{wheel.rotation=(float)a.getAnimatedValue();wheel.invalidate();});
-            anim.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){result(outcome,"Wheel",names.get(winner));if(remove.isChecked()){raw.remove(winner);entries.set(String.join("\n",raw));updateWheel.run();}remember("wheel.entries",entries.raw());spin.setEnabled(true);entries.setEnabled(true);}});anim.start();
+            anim.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){result(outcome,"Wheel",names.get(winner));if(remove.isChecked()){raw.remove((int)indices.get(winner));entries.set(String.join("\n",raw));updateWheel.run();}remember("wheel.entries",entries.raw());spin.setEnabled(true);entries.setEnabled(true);}});anim.start();
         }catch(IllegalArgumentException e){error(e.getMessage());}});
     }
+    private JSONArray pickerJson(List<Picker.Item> items){
+        JSONArray a=new JSONArray();for(Picker.Item i:items){JSONObject o=new JSONObject();TimerStore.put(o,"label",i.label);TimerStore.put(o,"weight",i.weight);TimerStore.put(o,"stock",i.stock);TimerStore.put(o,"initial",i.initial);a.put(o);}return a;
+    }
+    private ArrayList<Picker.Item> pickerItems(JSONArray a){
+        ArrayList<Picker.Item> out=new ArrayList<>();
+        if(a!=null)for(int i=0;i<Math.min(a.length(),Picker.MAX_ITEMS);i++){
+            JSONObject o=a.optJSONObject(i);if(o==null)continue;
+            try{long stock=o.optLong("stock",1L);out.add(new Picker.Item(o.optString("label"),o.optDouble("weight",1),stock,o.optLong("initial",stock)));}catch(IllegalArgumentException ignored){}
+        }
+        return out;
+    }
+    private ArrayList<Picker.Item> legacyPickerItems(String raw){
+        ArrayList<Picker.Item> out=new ArrayList<>();for(String line:raw.split("\r?\n"))if(!line.trim().isEmpty()&&out.size()<Picker.MAX_ITEMS)out.add(new Picker.Item(line.trim()));return out;
+    }
+    private JSONObject pickerState(List<Picker.Item> items,int mode){
+        JSONObject o=new JSONObject();TimerStore.put(o,"mode",mode);TimerStore.put(o,"items",pickerJson(items));return o;
+    }
+    private JSONObject loadPickerState(){
+        String raw=saved("picker.state","");
+        try{if(!raw.isEmpty())return new JSONObject(raw);}catch(JSONException ignored){}
+        return pickerState(legacyPickerItems(saved("list.entries","")),Picker.EQUAL);
+    }
+    private JSONObject pickerLists(){
+        String raw=prefs().getString("picker.lists","");
+        try{if(!raw.isEmpty())return new JSONObject(raw);}catch(JSONException ignored){}
+        JSONObject old=readLists(),out=new JSONObject();old.keys().forEachRemaining(key->TimerStore.put(out,key,pickerState(legacyPickerItems(old.optString(key)),Picker.EQUAL)));
+        return out;
+    }
+    private void savePickerLists(JSONObject lists){
+        if(!prefs().edit().putString("picker.lists",lists.toString()).commit())throw new IllegalStateException("Could not save lists");
+    }
+    private interface PickerAccepted {void accept(Picker.Item item);}
+    private void pickerItemDialog(String title,Picker.Item original,int mode,BooleanSupplier canAddMore,PickerAccepted accepted){
+        boolean adding=original==null;
+        LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        EditText entry=str(body,"Item",adding?"":original.label);entry.setHint("Enter an item");entry.setSelection(entry.length());
+        EditText value=mode==Picker.WEIGHTED?field(body,"Relative weight",adding?"1":Picker.weightText(original.weight),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false)
+            :mode==Picker.STOCK?num(body,"Stock quantity",adding?"1":Long.toString(original.stock)):null;
+        if(value!=null)value.setSelectAllOnFocus(true);
+        if(mode==Picker.WEIGHTED)body.addView(text("Higher weight = more likely. Zero disables an item.",13,MUTED,false));
+        if(mode==Picker.STOCK)body.addView(text("Changing stock sets a new restock amount.",13,MUTED,false));
+        TextView status=text(adding?(value==null?"Press Enter to add another item.":"Enter a label and value, then press Add."):"",13,MUTED,false);if(adding)body.addView(status);
+        ScrollView sc=new ScrollView(this);sc.addView(body);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
+        int[] added={0};
+        Runnable submit=()->{try{
+            String label=val(entry);double w=adding?1:original.weight;long stock=adding?1:original.stock,initial=adding?1:original.initial;
+            if(mode==Picker.WEIGHTED)w=Picker.weight(val(value));else if(mode==Picker.STOCK){long newStock=Picker.stock(val(value));if(adding||newStock!=stock)initial=newStock;stock=newStock;}
+            Picker.Item item=new Picker.Item(label,w,stock,initial);accepted.accept(item);
+            if(!adding){dlg.dismiss();return;}if(!canAddMore.getAsBoolean()){dlg.dismiss();error("List is full");return;}
+            added[0]++;entry.setText("");entry.setError(null);if(value!=null){value.setText("1");value.setError(null);}
+            status.setText(added[0]+" added • Enter another, or tap Done");entry.requestFocus();sc.smoothScrollTo(0,0);
+            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(entry,InputMethodManager.SHOW_IMPLICIT);
+        }catch(IllegalArgumentException|IllegalStateException e){entry.setError(e.getMessage());}};
+        entry.setImeOptions((value==null?EditorInfo.IME_ACTION_DONE:EditorInfo.IME_ACTION_NEXT)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        if(value==null)entry.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);
+        TextView.OnEditorActionListener listener=(view,id,event)->{
+            if(event!=null){if(event.getKeyCode()!=KeyEvent.KEYCODE_ENTER&&event.getKeyCode()!=KeyEvent.KEYCODE_NUMPAD_ENTER)return false;if(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0)return true;}
+            else if(id!=EditorInfo.IME_ACTION_DONE&&id!=EditorInfo.IME_ACTION_GO&&id!=EditorInfo.IME_ACTION_NEXT&&id!=EditorInfo.IME_NULL)return false;
+            if(view==entry&&value!=null){value.requestFocus();value.selectAll();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(value,InputMethodManager.SHOW_IMPLICIT);}
+            else submit.run();return true;
+        };
+        entry.setOnEditorActionListener(listener);
+        if(value!=null){value.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);value.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);value.setOnEditorActionListener(listener);}
+        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.getButton(-1).setOnClickListener(v->submit.run());entry.requestFocus();
+        entry.post(()->{if(dlg.isShowing())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(entry,InputMethodManager.SHOW_IMPLICIT);});
+    }
+    private final class PickerEditor {
+        final ArrayList<Picker.Item> items=new ArrayList<>();final LinearLayout rows;int mode;Runnable changed=()->{};
+        PickerEditor(LinearLayout parent,List<Picker.Item> initial,int mode){this.mode=mode;items.addAll(initial);rows=col();parent.addView(rows);render();}
+        void replace(List<Picker.Item> next){items.clear();items.addAll(next);render();changed.run();}
+        void switchMode(int next){mode=next;render();changed.run();}
+        String display(Picker.Item item){
+            if(mode==Picker.STOCK)return item.label+"  •  "+item.stock+" left • "+Picker.percentage(Picker.probability(item,items,mode));
+            if(mode==Picker.WEIGHTED)return item.label+"  •  Weight "+Picker.weightText(item.weight)+" • "+Picker.percentage(Picker.probability(item,items,mode));
+            return item.label;
+        }
+        void edit(int index){
+            Picker.Item old=index<0?null:items.get(index);
+            pickerItemDialog(index<0?"Add item":"Edit item",old,mode,index<0?()->items.size()<Picker.MAX_ITEMS:null,item->{
+                if(index<0){if(items.size()>=Picker.MAX_ITEMS)throw new IllegalArgumentException("List is full");items.add(item);}else items.set(index,item);
+                render();changed.run();
+            });
+        }
+        void remove(int index){items.remove(index);render();changed.run();}
+        void manage(){
+            String[] labels=items.stream().map(this::display).toArray(String[]::new);
+            new AlertDialog.Builder(MainActivity.this).setTitle("Manage items").setItems(labels,(d,i)->new AlertDialog.Builder(MainActivity.this).setTitle(items.get(i).label).setItems(new String[]{"Edit","Remove"},(dd,w)->{if(w==0)edit(i);else remove(i);}).show()).setNegativeButton("Close",null).show();
+        }
+        void bulk(){
+            ArrayList<String> lines=new ArrayList<>();
+            for(Picker.Item i:items)lines.add(i.label+(mode==Picker.WEIGHTED?" | "+Picker.weightText(i.weight):mode==Picker.STOCK?" | "+i.stock:""));
+            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+            EditText input=multiline(body,mode==Picker.WEIGHTED?"One per line: item | weight":mode==Picker.STOCK?"One per line: item | quantity":"One item per line",String.join("\n",lines));
+            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();
+            dlg.getButton(-1).setOnClickListener(v->{try{
+                ArrayList<Picker.Item> next=new ArrayList<>(),unmatched=new ArrayList<>(items);
+                for(String raw:val(input).split("\r?\n")){
+                    String label=raw.trim(),value=null;if(label.isEmpty())continue;
+                    if(next.size()>=Picker.MAX_ITEMS)throw new IllegalArgumentException("Too many items");
+                    if(mode!=Picker.EQUAL){int split=label.lastIndexOf('|');if(split>=0){value=label.substring(split+1).trim();label=label.substring(0,split).trim();}}
+                    Picker.Item old=null;for(int i=0;i<unmatched.size();i++)if(unmatched.get(i).label.equals(label)){old=unmatched.remove(i);break;}
+                    if(old==null)old=new Picker.Item(label);
+                    double w=old.weight;long stock=old.stock,initial=old.initial;
+                    if(value!=null&&mode==Picker.WEIGHTED)w=Picker.weight(value);
+                    if(value!=null&&mode==Picker.STOCK){long q=Picker.stock(value);if(q!=stock)initial=q;stock=q;}
+                    next.add(new Picker.Item(label,w,stock,initial));
+                }
+                replace(next);dlg.dismiss();
+            }catch(IllegalArgumentException|IllegalStateException e){input.setError(e.getMessage());}});
+        }
+        void render(){
+            rows.removeAllViews();if(items.isEmpty())rows.addView(text("No items added",14,MUTED,false));
+            for(int i=0;i<Math.min(items.size(),4);i++){
+                final int idx=i;Picker.Item item=items.get(i);
+                LinearLayout r=row();r.setPadding(dp(10),dp(5),dp(5),dp(5));r.setBackground(bg(FIELD,12));LinearLayout labels=col();
+                TextView label=text(item.label,15,TEXT,false);label.setMaxLines(2);labels.addView(label);
+                if(mode!=Picker.EQUAL){
+                    String detail=mode==Picker.WEIGHTED?"Weight "+Picker.weightText(item.weight):item.stock+" / "+item.initial+" in stock";
+                    labels.addView(text(detail+" • "+Picker.percentage(Picker.probability(item,items,mode)),12,MUTED,false));
+                }
+                weight(r,labels);Button edit=button("Edit",false,()->edit(idx));r.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(r);
+                Button del=button("×",false,()->remove(idx));del.setContentDescription("Remove "+item.label);r.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(r);space(rows,6);
+            }
+            if(items.size()>4)rows.addView(button("Manage all ("+items.size()+")",false,this::manage));
+            if(mode==Picker.STOCK)rows.addView(text("Total remaining: "+Picker.stockTotal(items),15,accent,true));
+            LinearLayout actions=row();rows.addView(actions);Button add=button("+ Add item",false,()->edit(-1));add.setEnabled(items.size()<Picker.MAX_ITEMS);weight(actions,add);spaceHorizontal(actions);weight(actions,button("Edit list",false,this::bulk));
+        }
+    }
+    private void pickerTool(){
+        heading(content,"Item picker","");
+        JSONObject state=loadPickerState();int startMode=Math.max(0,Math.min(Picker.STOCK,state.optInt("mode",Picker.EQUAL)));
+        LinearLayout c=card(content);Spinner mode=choice(c,"Selection mode",new String[]{"Equal chance","Weighted chance","Stock quantities"},startMode);
+        TextView help=text("",13,MUTED,false);c.addView(help);space(c,8);
+        PickerEditor editor=new PickerEditor(c,pickerItems(state.optJSONArray("items")),startMode);
+        Runnable persist=()->{if(!prefs().edit().putString("tool.picker.state",pickerState(editor.items,editor.mode).toString()).commit())throw new IllegalStateException("Could not save picker");};
+        editor.changed=persist;
+        Button reset=button("Restock all items",false,()->new AlertDialog.Builder(this).setTitle("Restock all items?").setMessage("Restore each item to its last set stock quantity.").setNegativeButton("Cancel",null).setPositiveButton("Restock",(d,w)->{ArrayList<Picker.Item> next=new ArrayList<>();for(Picker.Item i:editor.items)next.add(i.reset());editor.replace(next);}).show());
+        space(c,8);c.addView(reset);
+        EditText preset=str(c,"Save snapshot as (optional)","");
+        secondary(c,"Save named list",()->{if(editor.items.isEmpty())throw new IllegalArgumentException("Add an item first");if(val(preset).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=pickerLists();TimerStore.put(lists,val(preset),pickerState(editor.items,editor.mode));savePickerLists(lists);error("List saved");});
+        secondary(c,"Load or delete saved list",()->{JSONObject lists=pickerLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}
+            new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{
+                if(ww==0){JSONObject savedList=lists.optJSONObject(keys.get(w));if(savedList==null)return;int m=Math.max(0,Math.min(Picker.STOCK,savedList.optInt("mode")));editor.mode=m;editor.replace(pickerItems(savedList.optJSONArray("items")));mode.setSelection(m);preset.setText(keys.get(w));}
+                else{lists.remove(keys.get(w));savePickerLists(lists);}
+            }).show()).show();
+        });
+        space(c,10);EditText amount=num(c,"Number to pick",saved("picker.amount","1"));CheckBox unique=check(c,"Without replacement (within this pick)",Boolean.parseBoolean(saved("picker.unique","true")));
+        Runnable visibility=()->{int m=editor.mode;help.setText(m==Picker.STOCK?"Each pick removes one unit and saves the remaining stock.":m==Picker.WEIGHTED?"Edit weights to change each item's next-pick chance. Weights and stock are separate.":"Each item has the same chance.");reset.setVisibility(m==Picker.STOCK?View.VISIBLE:View.GONE);unique.setVisibility(m==Picker.STOCK?View.GONE:View.VISIBLE);};
+        mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(editor.mode!=position)editor.switchMode(position);visibility.run();}public void onNothingSelected(AdapterView<?> p){}});
+        unique.setOnCheckedChangeListener((v,checked)->remember("picker.unique",Boolean.toString(checked)));
+        visibility.run();persist.run();if(prefs().getString("picker.lists","").isEmpty())savePickerLists(pickerLists());
+        TextView outcome=resultBox(c);
+        action(c,"Pick items",()->{
+            int n=count(amount,Picker.MAX_ITEMS);Picker.Result draw=Picker.draw(editor.items,n,editor.mode,unique.isChecked());
+            if(editor.mode==Picker.STOCK)editor.replace(draw.items);
+            remember("picker.amount",val(amount));String output=String.join("\n",draw.labels);
+            if(editor.mode==Picker.STOCK)output+="\n\nStock remaining: "+Picker.stockTotal(editor.items);
+            result(outcome,"Picker",output);
+        });
+    }
     private void listTool(String tool){
-        heading(content,tool.equals("Picker")?"Item picker":tool.equals("Shuffle")?"List shuffler":"Team generator","");
+        heading(content,tool.equals("Shuffle")?"List shuffler":"Team generator","");
         LinearLayout c=card(content);EntryEditor entries=new EntryEditor(c,saved("list.entries",""),"item",false,false,500);entries.changed=()->remember("list.entries",entries.raw());EditText presetName=str(c,"Save as (optional)","");
         secondary(c,"Save named list",()->{Chance.lines(entries.raw());if(val(presetName).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=readLists();TimerStore.put(lists,val(presetName),entries.raw());prefs().edit().putString("lists",lists.toString()).commit();error("List saved");});
         secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));entries.changed.run();presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
-        space(c,10);EditText amount=tool.equals("Shuffle")?null:num(c,tool.equals("Teams")?"Number of teams":"Number to pick","2");
-        CheckBox unique=tool.equals("Picker")?check(c,"Without replacement",true):null;
-        TextView result=resultBox(c);action(c,tool.equals("Picker")?"Pick items":tool.equals("Teams")?"Make teams":"Shuffle",()->{
+        space(c,10);EditText amount=tool.equals("Shuffle")?null:num(c,"Number of teams","2");
+        TextView result=resultBox(c);action(c,tool.equals("Teams")?"Make teams":"Shuffle",()->{
             List<String> items=Chance.lines(entries.raw());remember("list.entries",entries.raw());Collections.shuffle(items,Chance.RNG);
             ArrayList<String> output=new ArrayList<>();
             if(tool.equals("Shuffle"))output.addAll(items);
-            else if(tool.equals("Picker")){int n=count(amount,500);if(unique.isChecked()&&n>items.size())throw new IllegalArgumentException("Not enough items");for(int i=0;i<n;i++)output.add(unique.isChecked()?items.get(i):items.get((int)Chance.integer(0,items.size()-1)));}
             else{int n=count(amount,100);if(n>items.size())throw new IllegalArgumentException("More teams than people");ArrayList<ArrayList<String>> groups=new ArrayList<>();for(int i=0;i<n;i++)groups.add(new ArrayList<>());for(int i=0;i<items.size();i++)groups.get(i%n).add(items.get(i));for(int i=0;i<n;i++)output.add("Team "+(i+1)+": "+String.join(", ",groups.get(i)));}
             result(result,tool,String.join("\n",output));
         });
