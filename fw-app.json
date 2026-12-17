@@ -1,11 +1,15 @@
 {
   "schema": 1,
-  "publish": false,
+  "publish": true,
   "id": "chance",
   "name": "FW Chance",
   "packageName": "nz.co.fordwalls.chance",
   "status": "experimental",
   "description": "An offline randomness toolbox: persistent random timers, optional task deadlines and user-defined consequences, random numbers, dice, weighted wheel, item picker, coins, shuffling, teams, colour palettes and card draws. Android alarm permissions and device power restrictions affect delivery.",
   "iconPath": "artwork/chance.png",
-  "categories": ["fun", "utilities"]
+  "categories": [
+    "fun",
+    "utilities"
+  ],
+  "certificateSha256": "13f079a4819395c1481681c54a5c955db3c8de4f576bc4989b062345d1617cbf"
 }
