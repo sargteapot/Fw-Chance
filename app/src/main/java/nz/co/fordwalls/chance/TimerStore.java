@@ -67,13 +67,14 @@ final class TimerStore {
     static String generate(JSONObject t){
         String routine=t.optString("routine");
         if(!routine.trim().isEmpty()){
-            List<String> items=Chance.lines(routine);String selected=items.get((int)Chance.integer(0,items.size()-1));
-            String[] p=selected.split("\\|",-1);
-            if(p.length==3)return Chance.integer(Long.parseLong(p[1].trim()),Long.parseLong(p[2].trim()))+" "+p[0].trim();
-            return selected;
+            try {
+                List<String> items=Chance.lines(routine);
+                String selected=items.get((int)Chance.integer(0,items.size()-1));
+                return Templates.safeExpand(Templates.legacyRoutine(selected));
+            }catch(IllegalArgumentException ignored){return Templates.safeExpand(t.optString("name"));}
         }
-        if(t.optBoolean("number"))return Chance.integer(t.optLong("low"),t.optLong("high"))+" "+t.optString("label");
-        return t.optString("name");
+        if(t.optBoolean("number"))return (Chance.integer(t.optLong("low"),t.optLong("high"))+" "+Templates.safeExpand(t.optString("label"))).trim();
+        return Templates.safeExpand(t.optString("name"));
     }
     static PendingIntent action(Context c,JSONObject t,String action){
         Intent i=new Intent(c,AlarmReceiver.class).setAction(ACTION)
@@ -108,8 +109,10 @@ final class TimerStore {
         cancel(c,t);
         String task=t.optString("result");String result=success?"Task completed: "+task:"Task failed: "+task;
         if(!success && !t.optString("consequences").trim().isEmpty()){
-            List<String> choices=Chance.lines(t.optString("consequences"));
-            result+="\nConsequence: "+choices.get((int)Chance.integer(0,choices.size()-1));
+            try {
+                List<String> choices=Chance.lines(t.optString("consequences"));
+                result+="\nConsequence: "+Templates.safeExpand(choices.get((int)Chance.integer(0,choices.size()-1)));
+            }catch(IllegalArgumentException ignored){ /* Invalid legacy data must not prevent timeout. */ }
         }
         put(t,"lastOutcome",result);put(t,"result",result);put(t,"event",UUID.randomUUID().toString());
         put(t,"failureNotice",!success);put(t,"successNotice",success);put(t,"muted",success);

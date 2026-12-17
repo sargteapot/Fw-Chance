@@ -6,6 +6,8 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
@@ -19,7 +21,7 @@ import java.text.DateFormat;
 import java.math.BigDecimal;
 
 public class MainActivity extends Activity {
-    private final int BG=0xff101925, CARD=0xff19283a, TEXT=0xfff4f7ff, MUTED=0xff9eafc6;
+    private final int BG=0xff101925, CARD=0xff19283a, TEXT=0xfff4f7ff, MUTED=0xffaabbd0, FIELD=0xff101c2a, SECONDARY=0xff2a3d52;
     private int accent=0xff62b9ff;
     private LinearLayout root,content,nav;
     private String screen="Home";
@@ -47,7 +49,7 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);show("Timers");}
     @Override protected void onResume(){super.onResume();visible=true;TimerStore.restore(this,false);if("Timers".equals(screen)||"Settings".equals(screen))show(screen);handler.removeCallbacks(ticker);handler.post(ticker);}
     @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);super.onPause();}
-    @Override public void onBackPressed(){if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
+    @Override public void onBackPressed(){if("Edit timer".equals(screen))show("Timers");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private android.content.SharedPreferences prefs(){return TimerStore.prefs(this);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -59,31 +61,36 @@ public class MainActivity extends Activity {
     private LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private void weight(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));}
+    private RippleDrawable ripple(int colour,int radius){return new RippleDrawable(ColorStateList.valueOf(0x35ffffff),bg(colour,radius),bg(0xffffffff,radius));}
     private Button button(String s,boolean primary,Runnable click){
         Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTextColor(primary?BG:TEXT);
-        b.setMinHeight(dp(48));b.setPadding(dp(10),dp(5),dp(10),dp(5));b.setBackground(bg(primary?accent:0xff2a3d52,12));
+        b.setMinHeight(dp(48));b.setPadding(dp(10),dp(5),dp(10),dp(5));b.setBackground(ripple(primary?accent:SECONDARY,12));
         b.setOnClickListener(v->{try{click.run();}catch(IllegalArgumentException e){error(e.getMessage());}catch(IllegalStateException e){error(e.getMessage());}});return b;
     }
     private void action(LinearLayout l,String s,Runnable click){space(l,10);l.addView(button(s,true,click));}
     private void secondary(LinearLayout l,String s,Runnable click){space(l,8);l.addView(button(s,false,click));}
     private void error(String message){Toast.makeText(this,message==null?"Check the inputs":message,Toast.LENGTH_LONG).show();}
     private LinearLayout card(LinearLayout p){LinearLayout l=col();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(bg(CARD,18));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(12);p.addView(l,lp);return l;}
-    private void heading(LinearLayout p,String title,String subtitle){p.addView(text(title,23,TEXT,true));if(!subtitle.isEmpty()){space(p,4);p.addView(text(subtitle,14,MUTED,false));}space(p,12);}
+    private void heading(LinearLayout p,String title,String subtitle){p.addView(text(title,26,TEXT,true));if(!subtitle.isEmpty()){space(p,4);p.addView(text(subtitle,14,MUTED,false));}space(p,12);}
     private EditText field(LinearLayout p,String label,String value,int type,boolean multi){
-        p.addView(text(label,13,MUTED,true));EditText e=new EditText(this);e.setTextColor(TEXT);e.setHintTextColor(MUTED);e.setTextSize(16);
-        e.setInputType(type|(multi?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));e.setSingleLine(!multi);
+        TextView caption=text(label,13,MUTED,true);p.addView(caption);EditText e=new EditText(this);e.setTextColor(TEXT);e.setHintTextColor(MUTED);e.setTextSize(16);
+        e.setSingleLine(!multi);e.setInputType(type|(multi?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
+        e.setId(View.generateViewId());caption.setLabelFor(e.getId());e.setMinHeight(dp(48));
         if(multi){e.setMinLines(3);e.setMaxLines(8);e.setGravity(Gravity.TOP);}
-        e.setPadding(dp(12),dp(10),dp(12),dp(10));e.setBackground(bg(0xff101c2a,11));e.setText(value);
+        e.setPadding(dp(12),dp(10),dp(12),dp(10));e.setBackground(bg(FIELD,11));e.setText(value);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(5);lp.bottomMargin=dp(12);p.addView(e,lp);return e;
     }
     private EditText str(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_TEXT,false);}
     private EditText num(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED,false);}
     private EditText multiline(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_TEXT,true);}
-    private CheckBox check(LinearLayout p,String label,boolean value){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(TEXT);c.setChecked(value);p.addView(c);return c;}
+    private CheckBox check(LinearLayout p,String label,boolean value){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(TEXT);c.setTextSize(15);c.setMinHeight(dp(48));c.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{accent,MUTED}));c.setChecked(value);p.addView(c);return c;}
     private Spinner choice(LinearLayout p,String label,String[] options,int selected){
         p.addView(text(label,13,MUTED,true));Spinner s=new Spinner(this);
-        ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options);
-        s.setAdapter(a);s.setSelection(Math.max(0,Math.min(selected,options.length-1)));s.setBackground(bg(0xff101c2a,10));s.setPadding(dp(9),dp(8),dp(9),dp(8));p.addView(s,new LinearLayout.LayoutParams(-1,dp(48)));space(p,10);return s;
+        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,options){
+            @Override public View getView(int position,View convert,android.view.ViewGroup parent){TextView t=text(getItem(position)+" ▾",16,TEXT,true);t.setPadding(dp(8),dp(7),dp(8),dp(7));return t;}
+            @Override public View getDropDownView(int position,View convert,android.view.ViewGroup parent){TextView t=text(getItem(position),16,TEXT,false);t.setBackgroundColor(CARD);t.setPadding(dp(16),dp(15),dp(16),dp(15));return t;}
+        };
+        s.setPopupBackgroundDrawable(bg(CARD,12));s.setContentDescription(label);s.setAdapter(a);s.setSelection(Math.max(0,Math.min(selected,options.length-1)));s.setBackground(ripple(FIELD,10));s.setPadding(dp(9),dp(8),dp(9),dp(8));p.addView(s,new LinearLayout.LayoutParams(-1,dp(48)));space(p,10);return s;
     }
     private String val(EditText e){return e.getText().toString().trim();}
     private long number(EditText e,long min,long max){try{long n=Long.parseLong(val(e));if(n<min||n>max)throw new NumberFormatException();return n;}catch(NumberFormatException ex){throw new IllegalArgumentException("Enter a whole number from "+min+" to "+max);}}
@@ -92,18 +99,20 @@ public class MainActivity extends Activity {
     private void remember(String key,String value){prefs().edit().putString("tool."+key,value).apply();}
     private void copy(String s){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FW Chance",s));error("Copied");}
     private void result(TextView t,String tool,String s){t.setText(s);TimerStore.history(this,tool,s);if(prefs().getBoolean("haptics",true))t.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
-    private TextView resultBox(LinearLayout l){TextView t=text("Ready",30,TEXT,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(22),dp(12),dp(22));t.setTextIsSelectable(true);l.addView(t,new LinearLayout.LayoutParams(-1,-2));secondary(l,"Copy result",()->copy(t.getText().toString()));return t;}
+    private TextView resultBox(LinearLayout l){TextView t=text("Ready",30,TEXT,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(22),dp(12),dp(22));t.setTextIsSelectable(true);t.setBackground(bg(FIELD,16));l.addView(t,new LinearLayout.LayoutParams(-1,-2));secondary(l,"Copy result",()->{if("Ready".contentEquals(t.getText())){error("Generate a result first");return;}copy(t.getText().toString());});return t;}
     private void show(String destination){
         screen=destination;statusViews.clear();accent=prefs().getBoolean("red",false)?0xffff7c85:0xff62b9ff;
         root=col();root.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=30){getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});}
         LinearLayout header=row();header.setPadding(dp(18),dp(10),dp(18),dp(10));
+        if(!Arrays.asList("Home","Timers","History","Settings").contains(destination)){Button back=button("‹",false,()->show("Edit timer".equals(destination)?"Timers":"Home"));back.setContentDescription("Back");header.addView(back,new LinearLayout.LayoutParams(dp(42),dp(42)));spaceHorizontal(header);}
         TextView brand=text("FW",19,accent,true);header.addView(brand);TextView title=text(" CHANCE",19,TEXT,true);header.addView(title);
         View filler=new View(this);header.addView(filler,new LinearLayout.LayoutParams(0,1,1));TextView sub=text(destination,13,MUTED,true);header.addView(sub);root.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=col();content.setPadding(dp(18),dp(10),dp(18),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav=row();nav.setPadding(dp(8),dp(7),dp(8),dp(7));nav.setBackgroundColor(CARD);
         for(String tab:new String[]{"Home","Timers","History","Settings"}){
-            TextView v=text(tab,13,tab.equals(destination)?accent:MUTED,true);v.setGravity(Gravity.CENTER);v.setPadding(0,dp(13),0,dp(13));v.setOnClickListener(w->show(tab));weight(nav,v);
+            boolean active=tab.equals(destination)||("Home".equals(tab)&&!Arrays.asList("Timers","History","Settings","Edit timer").contains(destination))||("Timers".equals(tab)&&"Edit timer".equals(destination));
+            TextView v=text(tab,13,active?BG:MUTED,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(48));v.setPadding(0,dp(13),0,dp(13));v.setBackground(ripple(active?accent:CARD,12));v.setOnClickListener(w->show(tab));v.setContentDescription(tab+(active?", selected":""));weight(nav,v);
         }root.addView(nav);setContentView(root);
         root.requestApplyInsets();
         switch(destination){
@@ -114,17 +123,19 @@ public class MainActivity extends Activity {
         }
     }
     private void home(){
-        heading(content,"Leave it to chance.","Your offline randomness toolbox.");
+        heading(content,"Tools","");
         LinearLayout hero=card(content);hero.setBackground(bg(0xff203b53,20));
-        hero.addView(text("RANDOM TIMERS",12,accent,true));space(hero,8);
-        hero.addView(text("A little surprise in your day",24,TEXT,true));space(hero,6);
+        hero.addView(text("Random timers",24,TEXT,true));space(hero,6);
         int active=0;for(JSONObject t:TimerStore.timers(this))if("running".equals(t.optString("state"))||"waiting".equals(t.optString("state"))||"task".equals(t.optString("state")))active++;
         hero.addView(text(active+" active • Works in the background",14,MUTED,false));action(hero,"Manage timers",()->show("Timers"));
-        String[][] items={{"#","Number","Any range, any quantity"},{"⚄","Dice","Roll different-sided dice"},{"◉","Wheel","Spin a weighted wheel"},{"✓","Picker","Pick from a saved list"},{"◒","Coin","Heads or tails"},{"↝","Shuffle","Randomise a list"},{"♟","Teams","Split into groups"},{"◈","Colours","Generate palettes"},{"♠","Cards","Draw from a deck"}};
-        for(String[] item:items){
-            LinearLayout c=card(content),r=row();TextView mark=text(item[0],18,accent,true);mark.setGravity(Gravity.CENTER);mark.setBackground(bg(0xff233d54,12));r.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
-            LinearLayout words=col();words.setPadding(dp(13),0,0,0);words.addView(text(item[1],18,TEXT,true));words.addView(text(item[2],13,MUTED,false));weight(r,words);
-            r.addView(text("›",25,accent,true));c.addView(r);c.setOnClickListener(v->show(item[1]));c.setContentDescription(item[1]+": "+item[2]);
+        String[][] items={{"#","Number","Any range"},{"⚄","Dice","Roll dice"},{"◉","Wheel","Spin the wheel"},{"✓","Picker","Pick an item"},{"◒","Coin","Heads or tails"},{"↝","Shuffle","Random order"},{"♟","Teams","Make groups"},{"◈","Colours","Palettes"},{"♠","Cards","Draw cards"}};
+        for(int i=0;i<items.length;i+=2){
+            LinearLayout rr=row();rr.setGravity(Gravity.TOP);content.addView(rr);for(int j=i;j<Math.min(i+2,items.length);j++){
+                String[] item=items[j];LinearLayout tile=col();tile.setPadding(dp(16),dp(15),dp(16),dp(15));tile.setBackground(ripple(CARD,18));
+                TextView mark=text(item[0],30,accent,true);mark.setGravity(Gravity.CENTER_VERTICAL);tile.addView(mark,new LinearLayout.LayoutParams(-1,dp(37)));
+                space(tile,5);tile.addView(text(item[1],19,TEXT,true));tile.addView(text(item[2],13,MUTED,false));tile.setMinimumHeight(dp(116));tile.setOnClickListener(v->show(item[1]));tile.setContentDescription(item[1]+": "+item[2]);weight(rr,tile);
+                if(j==i&&j+1<items.length)spaceHorizontal(rr);
+            }if(i+1==items.length){spaceHorizontal(rr);weight(rr,new View(this));}space(content,10);
         }
     }
     private String duration(long ms){long s=Math.max(0,ms/1000),d=s/86400,h=(s/3600)%24,m=(s/60)%60;return (d>0?d+"d ":"")+(h>0?h+"h ":"")+(m>0?m+"m ":"")+(s%60)+"s";}
@@ -160,64 +171,160 @@ public class MainActivity extends Activity {
             if(!t.optString("result").isEmpty()){space(c,5);c.addView(text("Last: "+t.optString("result"),15,TEXT,false));}
             LinearLayout r=row();space(c,9);c.addView(r);
             if("task".equals(state)){
-                weight(r,button("Silence",false,()->timerCommand(id,"silence")));weight(r,button("Task completed",true,()->timerCommand(id,"done")));
+                weight(r,button("Silence",false,()->timerCommand(id,"silence")));spaceHorizontal(r);weight(r,button("Task completed",true,()->timerCommand(id,"done")));
             }else if("waiting".equals(state)){weight(r,button("Done",true,()->timerCommand(id,"done")));weight(r,button("Skip",false,()->timerCommand(id,"skip")));weight(r,button("Snooze",false,()->timerCommand(id,"snooze")));}
             else if("running".equals(state))weight(r,button("Pause",true,()->timerCommand(id,"pause")));
             else weight(r,button("Start",true,()->{if(!TimerStore.notifications(this)){requestNotifications();return;}timerCommand(id,"resume");}));
-            if(!"stopped".equals(state)&&!"task".equals(state))weight(r,button("Stop",false,()->timerCommand(id,"stop")));
+            if(!"stopped".equals(state)&&!"task".equals(state)){spaceHorizontal(r);weight(r,button("Stop",false,()->timerCommand(id,"stop")));}
             if("task".equals(state))secondary(c,"Mark task failed",()->new AlertDialog.Builder(this).setTitle("Mark this task failed?").setNegativeButton("Cancel",null).setPositiveButton("Fail task",(d,w)->timerCommand(id,"fail")).show());
-            LinearLayout rr=row();space(c,8);c.addView(rr);weight(rr,button("Edit",false,()->timerEditor(t)));weight(rr,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete timer?").setMessage(t.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->timerCommand(id,"delete")).show()));
+            LinearLayout rr=row();space(c,8);c.addView(rr);weight(rr,button("Edit",false,()->timerEditor(t)));spaceHorizontal(rr);weight(rr,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete timer?").setMessage(t.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->timerCommand(id,"delete")).show()));
         }
     }
     private void timerCommand(String id,String command){TimerStore.command(this,id,null,command);show("Timers");}
+    private final class DurationEditor {
+        final EditText minimum,maximum;final Spinner minUnit,maxUnit;final LinearLayout maxPanel;
+        final RadioGroup mode;final long[] factors={1000,60000,3600000,86400000};
+        int unit(long ms){int i=0;for(int j=0;j<factors.length;j++)if(ms%factors[j]==0)i=j;return i;}
+        DurationEditor(LinearLayout parent,long min,long max){
+            mode=options(parent,new String[]{"Fixed","Random range"},min==max?0:1);
+            String[] units={"Seconds","Minutes","Hours","Days"};int a=unit(min),b=unit(max);
+            LinearLayout first=row();parent.addView(first);LinearLayout x=col(),y=col();weight(first,x);spaceHorizontal(first);weight(first,y);
+            minimum=num(x,"Time / minimum",""+min/factors[a]);minUnit=choice(y,"Unit",units,a);
+            maxPanel=row();parent.addView(maxPanel);LinearLayout u=col(),v=col();weight(maxPanel,u);spaceHorizontal(maxPanel);weight(maxPanel,v);
+            maximum=num(u,"Maximum",""+max/factors[b]);maxUnit=choice(v,"Unit",units,b);
+            maxPanel.setVisibility(selected(mode)==1?View.VISIBLE:View.GONE);
+            mode.setOnCheckedChangeListener((g,id)->maxPanel.setVisibility(selected(mode)==1?View.VISIBLE:View.GONE));
+        }
+        long[] values(){long lo=number(minimum,1,2592000)*factors[minUnit.getSelectedItemPosition()],hi=selected(mode)==0?lo:number(maximum,1,2592000)*factors[maxUnit.getSelectedItemPosition()];if(lo>hi||hi>2592000000L)throw new IllegalArgumentException("Choose a valid time up to 30 days; minimum cannot exceed maximum");return new long[]{lo,hi};}
+    }
+    private RadioGroup options(LinearLayout parent,String[] labels,int initial){
+        RadioGroup group=new RadioGroup(this);group.setOrientation(RadioGroup.VERTICAL);
+        for(int i=0;i<labels.length;i++){RadioButton b=new RadioButton(this);b.setId(View.generateViewId());b.setText(labels[i]);b.setTextColor(TEXT);b.setTextSize(15);b.setMinHeight(dp(44));b.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{accent,MUTED}));group.addView(b);}
+        group.check(group.getChildAt(initial).getId());parent.addView(group);return group;
+    }
+    private int selected(RadioGroup r){for(int i=0;i<r.getChildCount();i++)if(r.getChildAt(i).getId()==r.getCheckedRadioButtonId())return i;return 0;}
+    private interface Accepted {void accept(String value);}
+    private void textDialog(String title,String original,boolean template,boolean weighted,Accepted accepted){
+        LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        String[] split=weighted?original.split("\\|",-1):new String[]{original};
+        EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
+        EditText weightField=weighted?field(body,"Weight (1 = normal chance)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        if(template){
+            TextView preview=text("Use (5-10) to insert a random whole number.",13,MUTED,false);body.addView(preview);
+            secondary(body,"+ Insert random number",()->{
+                LinearLayout range=col();range.setPadding(dp(20),dp(8),dp(20),0);
+                EditText lo=num(range,"Minimum","5"),hi=num(range,"Maximum","10");
+                AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(range).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
+                dlg.show();dlg.getButton(-1).setOnClickListener(v->{try{
+                    long a=number(lo,-1000000000,1000000000),b=number(hi,-1000000000,1000000000);if(a>b)throw new IllegalArgumentException("Minimum must not exceed maximum");
+                    int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+a+"-"+b+")");dlg.dismiss();
+                }catch(IllegalArgumentException e){error(e.getMessage());}});
+            });
+            secondary(body,"Preview random result",()->{Templates.validate(val(entry));preview.setText("Example: "+Templates.expand(val(entry)));});
+        }
+        ScrollView sc=new ScrollView(this);sc.addView(body);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dlg.getButton(-1).setOnClickListener(v->{try{
+            String value=val(entry);if(value.isEmpty()||value.contains("\n")||value.contains("\r"))throw new IllegalArgumentException("Enter a single, non-empty item");
+            if(template)Templates.validate(value);
+            if(weighted){
+                if(value.contains("|"))throw new IllegalArgumentException("Use a label without |");
+                double w;try{w=Double.parseDouble(val(weightField));}catch(NumberFormatException e){throw new IllegalArgumentException("Enter a positive weight");}
+                if(!Double.isFinite(w)||w<=0||w>1000000000)throw new IllegalArgumentException("Enter a positive weight up to one billion");
+                if(w!=1)value+=" | "+Double.toString(w);
+            }
+            accepted.accept(value);dlg.dismiss();
+        }catch(IllegalArgumentException e){entry.setError(e.getMessage());}});
+    }
+    private final class EntryEditor {
+        final ArrayList<String> entries=new ArrayList<>();final LinearLayout rows,section;final String singular;
+        final boolean template,weighted;final int limit;boolean enabled=true;
+        Runnable changed=()->{};
+        EntryEditor(LinearLayout parent,String raw,String singular,boolean template,boolean weighted,int limit){
+            this.singular=singular;this.template=template;this.weighted=weighted;this.limit=limit;
+            section=col();parent.addView(section);rows=col();section.addView(rows);
+            set(raw);
+        }
+        String raw(){return String.join("\n",entries);}
+        void set(String raw){entries.clear();for(String s:raw.split("\\r?\\n"))if(!s.trim().isEmpty())entries.add(s.trim());render();}
+        void setEnabled(boolean yes){enabled=yes;render();}
+        void edit(int index){
+            if(!enabled)return;
+            textDialog(index<0?"Add "+singular:"Edit "+singular,index<0?"":entries.get(index),template,weighted,value->{
+                if(index<0){if(entries.size()>=limit)throw new IllegalArgumentException("List is full");entries.add(value);}else entries.set(index,value);
+                render();changed.run();
+            });
+        }
+        void remove(int index){entries.remove(index);render();changed.run();}
+        void manage(){
+            if(entries.isEmpty())return;
+            new AlertDialog.Builder(MainActivity.this).setTitle("Manage "+singular+"s")
+                .setItems(entries.toArray(new String[0]),(dialog,index)->new AlertDialog.Builder(MainActivity.this).setTitle(entries.get(index))
+                    .setItems(new String[]{"Edit","Remove"},(d,w)->{if(w==0)edit(index);else remove(index);}).show()).setNegativeButton("Close",null).show();
+        }
+        void bulk(){
+            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,"One entry per line",raw());
+            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();
+            dlg.getButton(-1).setOnClickListener(v->{try{
+                ArrayList<String> list=new ArrayList<>();for(String s:val(e).split("\\r?\\n"))if(!s.trim().isEmpty())list.add(s.trim());
+                if(list.size()>limit)throw new IllegalArgumentException("Too many entries");
+                for(String s:list){if(template)Templates.validate(s);if(weighted)parseWeight(s);}
+                set(String.join("\n",list));changed.run();dlg.dismiss();
+            }catch(IllegalArgumentException ex){e.setError(ex.getMessage());}});
+        }
+        void render(){
+            rows.removeAllViews();
+            if(entries.isEmpty()){TextView empty=text("No "+singular+"s added",14,MUTED,false);rows.addView(empty);}
+            for(int i=0;i<Math.min(entries.size(),4);i++){
+                final int idx=i;LinearLayout r=row();r.setPadding(dp(10),dp(5),dp(5),dp(5));r.setBackground(bg(FIELD,12));TextView label=text(entries.get(i),15,TEXT,false);label.setMaxLines(3);weight(r,label);Button edit=button("Edit",false,()->edit(idx));edit.setEnabled(enabled);r.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(r);Button del=button("×",false,()->remove(idx));del.setContentDescription("Remove "+singular+" "+(i+1));del.setEnabled(enabled);r.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(r);space(rows,6);
+            }
+            if(entries.size()>4){Button more=button("Manage all ("+entries.size()+")",false,this::manage);more.setEnabled(enabled);rows.addView(more);}
+            LinearLayout actions=row();rows.addView(actions);Button add=button("+ Add "+singular,false,()->edit(-1));add.setEnabled(enabled&&entries.size()<limit);weight(actions,add);spaceHorizontal(actions);Button editAll=button("Edit list",false,this::bulk);editAll.setEnabled(enabled);weight(actions,editAll);
+        }
+    }
+    private double parseWeight(String item){
+        String[] p=item.split("\\|",-1);
+        if(p.length>2||p[0].trim().isEmpty())throw new IllegalArgumentException("Enter a label and optional weight");
+        try{double w=p.length==2?Double.parseDouble(p[1].trim()):1;if(!Double.isFinite(w)||w<=0||w>1000000000)throw new NumberFormatException();return w;}catch(NumberFormatException e){throw new IllegalArgumentException("Weights must be positive");}
+    }
     private void timerEditor(JSONObject old){
-        show("Edit timer");heading(content,old==null?"New random timer":"Edit timer","Choose the interval and what happens at each alert.");
+        show("Edit timer");heading(content,old==null?"New timer":"Edit timer","");
         JSONObject t=old==null?new JSONObject():old;
-        LinearLayout c=card(content);EditText name=str(c,"Name",t.optString("name","Random reminder"));
-        String[] units={"Seconds","Minutes","Hours","Days"};long[] factors={1000,60000,3600000,86400000};
-        long oldMin=t.optLong("minMs",600000),oldMax=t.optLong("maxMs",1200000);
-        int minIndex=0,maxIndex=0;for(int i=0;i<factors.length;i++){if(oldMin%factors[i]==0)minIndex=i;if(oldMax%factors[i]==0)maxIndex=i;}
-        LinearLayout r=row();c.addView(r);LinearLayout a=col(),b=col();weight(r,a);spaceHorizontal(r);weight(r,b);
-        EditText min=num(a,"Minimum interval",String.valueOf(oldMin/factors[minIndex]));Spinner minUnit=choice(a,"Unit",units,minIndex);
-        EditText max=num(b,"Maximum interval",String.valueOf(oldMax/factors[maxIndex]));Spinner maxUnit=choice(b,"Unit",units,maxIndex);
-        CheckBox repeat=check(c,"Repeat automatically",t.optBoolean("repeat",true)),wait=check(c,"Wait for Done before next interval",t.optBoolean("wait")),hidden=check(c,"Hide countdown",t.optBoolean("hidden",true)),silent=check(c,"Silent notifications",t.optBoolean("silent"));
-        LinearLayout q=card(content);heading(q,"Optional random result","");
-        CheckBox useNumber=check(q,"Generate a number",t.optBoolean("number",true));EditText label=str(q,"Result label",t.optString("label",""));
-        LinearLayout nr=row();q.addView(nr);LinearLayout nl=col(),nh=col();weight(nr,nl);spaceHorizontal(nr);weight(nr,nh);
+        LinearLayout c=card(content);heading(c,"When to alert","");EditText name=str(c,"Timer name",t.optString("name","Random reminder"));
+        DurationEditor interval=new DurationEditor(c,t.optLong("minMs",600000),t.optLong("maxMs",1200000));
+        CheckBox repeat=check(c,"Repeat automatically",t.optBoolean("repeat",true));
+        LinearLayout q=card(content);heading(q,"What to do","");
+        String routineText=t.optString("routine");ArrayList<String> migrated=new ArrayList<>();for(String s:routineText.split("\\r?\\n"))if(!s.trim().isEmpty())migrated.add(Templates.legacyRoutine(s.trim()));
+        RadioGroup resultMode=options(q,new String[]{"Reminder only","Random number","Choose a random task"},!routineText.trim().isEmpty()?2:t.optBoolean("number",false)?1:0);
+        LinearLayout numberPanel=col();q.addView(numberPanel);
+        EditText label=str(numberPanel,"Label (e.g. push-ups)",t.optString("label",""));LinearLayout nr=row();numberPanel.addView(nr);LinearLayout nl=col(),nh=col();weight(nr,nl);spaceHorizontal(nr);weight(nr,nh);
         EditText low=num(nl,"Minimum",t.optString("low","1")),high=num(nh,"Maximum",t.optString("high","10"));
-        EditText routine=multiline(q,"Random routine (optional)",t.optString("routine"));
-        q.addView(text("One activity per line. Use Activity | min | max for an activity-specific quantity. A routine overrides the number above.",13,MUTED,false));
-        LinearLayout taskCard=card(content);heading(taskCard,"Task time limit","Optional. The next random interval starts after completion or failure.");
-        CheckBox timedTask=check(taskCard,"Require task completion before deadline",t.optBoolean("timedTask"));
-        long oldTaskMin=t.optLong("taskMinMs",300000),oldTaskMax=t.optLong("taskMaxMs",300000);
-        int tMinIndex=0,tMaxIndex=0;for(int i=0;i<factors.length;i++){if(oldTaskMin%factors[i]==0)tMinIndex=i;if(oldTaskMax%factors[i]==0)tMaxIndex=i;}
-        LinearLayout tr=row();taskCard.addView(tr);LinearLayout tl=col(),th=col();weight(tr,tl);spaceHorizontal(tr);weight(tr,th);
-        EditText taskMin=num(tl,"Minimum time",String.valueOf(oldTaskMin/factors[tMinIndex]));Spinner taskMinUnit=choice(tl,"Unit",units,tMinIndex);
-        EditText taskMax=num(th,"Maximum time",String.valueOf(oldTaskMax/factors[tMaxIndex]));Spinner taskMaxUnit=choice(th,"Unit",units,tMaxIndex);
-        taskCard.addView(text("Use matching values for a fixed time, or different values for a random deadline.",13,MUTED,false));
-        EditText consequences=multiline(taskCard,"Optional consequences (one per line)",t.optString("consequences"));
+        LinearLayout taskList=col();q.addView(taskList);taskList.addView(text("Add tasks such as Read (5-10) pages. Each range is drawn when the alarm goes off.",14,MUTED,false));space(taskList,8);
+        EntryEditor routine=new EntryEditor(taskList,String.join("\n",migrated),"task",true,false,500);
+        Runnable resultVisibility=()->{numberPanel.setVisibility(selected(resultMode)==1?View.VISIBLE:View.GONE);taskList.setVisibility(selected(resultMode)==2?View.VISIBLE:View.GONE);};resultMode.setOnCheckedChangeListener((g,id)->resultVisibility.run());resultVisibility.run();
+        LinearLayout taskCard=card(content);heading(taskCard,"Completion deadline","");
+        CheckBox timedTask=check(taskCard,"Set a time limit",t.optBoolean("timedTask"));
+        LinearLayout deadline=col();taskCard.addView(deadline);DurationEditor taskTime=new DurationEditor(deadline,t.optLong("taskMinMs",300000),t.optLong("taskMaxMs",300000));
+        deadline.addView(text("On timeout, the task is marked failed. If you add consequences below, one is randomly chosen.",14,MUTED,false));space(deadline,10);
+        deadline.addView(text("Consequences (optional)",18,TEXT,true));space(deadline,4);deadline.addView(text("Example: Read (5-10) extra pages",14,MUTED,false));space(deadline,8);
+        EntryEditor consequences=new EntryEditor(deadline,t.optString("consequences"),"consequence",true,false,500);
+        LinearLayout extra=card(content);heading(extra,"Options","");
+        CheckBox wait=check(extra,"Wait for Done before repeating",t.optBoolean("wait")),hidden=check(extra,"Hide reminder countdown",t.optBoolean("hidden",true)),silent=check(extra,"Silent notification",t.optBoolean("silent"));
+        Runnable deadlineVisibility=()->{deadline.setVisibility(timedTask.isChecked()?View.VISIBLE:View.GONE);wait.setVisibility(timedTask.isChecked()?View.GONE:View.VISIBLE);};
+        timedTask.setOnCheckedChangeListener((b,v)->deadlineVisibility.run());deadlineVisibility.run();
         action(content,old==null?"Start timer":"Save & restart",()->{
             if(val(name).isEmpty())throw new IllegalArgumentException("Enter a timer name");
-            long mn=Math.multiplyExact(number(min,1,2592000),factors[minUnit.getSelectedItemPosition()]),mx=Math.multiplyExact(number(max,1,2592000),factors[maxUnit.getSelectedItemPosition()]);
-            if(mn>mx||mx>2592000000L)throw new IllegalArgumentException("Use a valid interval up to 30 days");
-            long lo=0,hi=0;if(useNumber.isChecked()&&val(routine).isEmpty()){lo=number(low,-1000000000,1000000000);hi=number(high,-1000000000,1000000000);if(lo>hi)throw new IllegalArgumentException("Minimum exceeds maximum");}
-            if(!val(routine).isEmpty())for(String line:Chance.lines(val(routine))){
-                String[] bits=line.split("\\|",-1);
-                if(bits.length==1)continue;
-                if(bits.length!=3||bits[0].trim().isEmpty())throw new IllegalArgumentException("Use Activity | min | max");
-                try{long x=Long.parseLong(bits[1].trim()),y=Long.parseLong(bits[2].trim());if(x>y||x<-1000000000||y>1000000000)throw new NumberFormatException();}catch(NumberFormatException e){throw new IllegalArgumentException("Invalid routine number range: "+line);}
-            }
-            long taskMn=300000,taskMx=300000;
-            if(timedTask.isChecked()){
-                taskMn=number(taskMin,1,2592000)*factors[taskMinUnit.getSelectedItemPosition()];
-                taskMx=number(taskMax,1,2592000)*factors[taskMaxUnit.getSelectedItemPosition()];
-                if(taskMn>taskMx||taskMx>2592000000L)throw new IllegalArgumentException("Use a valid completion time up to 30 days");
-                if(!val(consequences).isEmpty())Chance.lines(val(consequences));
-            }
+            Templates.validate(val(name));long[] times=interval.values();long lo=0,hi=0;
+            int mode=selected(resultMode);String tasks=mode==2?routine.raw():"";
+            if(mode==2){for(String line:Chance.lines(tasks))Templates.validate(line);}
+            if(mode==1){lo=number(low,-1000000000,1000000000);hi=number(high,-1000000000,1000000000);if(lo>hi)throw new IllegalArgumentException("Minimum exceeds maximum");Templates.validate(val(label));}
+            long[] taskTimes=timedTask.isChecked()?taskTime.values():new long[]{300000,300000};
+            if(timedTask.isChecked()&&!consequences.raw().isEmpty())for(String line:Chance.lines(consequences.raw()))Templates.validate(line);
             if(!TimerStore.notifications(this)){requestNotifications();error("Enable notifications, then press Start again");return;}
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
-            TimerStore.put(item,"id",id);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",mn);TimerStore.put(item,"maxMs",mx);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"number",useNumber.isChecked());TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",val(routine));TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskMn);TimerStore.put(item,"taskMaxMs",taskMx);TimerStore.put(item,"consequences",val(consequences));TimerStore.setRunning(item,TimerStore.duration(item));
+            TimerStore.put(item,"id",id);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());TimerStore.setRunning(item,TimerStore.duration(item));
             JSONObject current=TimerStore.find(list,id);if(current!=null){TimerStore.cancel(this,current);TimerStore.clearEvent(this,current);list.set(list.indexOf(current),item);}else list.add(item);
             TimerStore.save(this,list);TimerStore.schedule(this,item);show("Timers");
         });
@@ -226,7 +333,7 @@ public class MainActivity extends Activity {
     private void spaceHorizontal(LinearLayout r){r.addView(new View(this),new LinearLayout.LayoutParams(dp(9),1));}
     private void numberTool(){
         heading(content,"Number generator","Whole numbers or fixed decimal precision.");LinearLayout c=card(content);
-        EditText lo=str(c,"Minimum",saved("num.lo","1")),hi=str(c,"Maximum",saved("num.hi","100"));
+        EditText lo=field(c,"Minimum",saved("num.lo","1"),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED|InputType.TYPE_NUMBER_FLAG_DECIMAL,false),hi=field(c,"Maximum",saved("num.hi","100"),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED|InputType.TYPE_NUMBER_FLAG_DECIMAL,false);
         EditText qty=num(c,"How many?",saved("num.qty","1"));Spinner places=choice(c,"Decimal places",new String[]{"0","1","2","3","4"},Integer.parseInt(saved("num.places","0")));CheckBox unique=check(c,"Only unique results",false);
         TextView result=resultBox(c);action(c,"Generate",()->{
             int p=places.getSelectedItemPosition();long x,y;
@@ -235,21 +342,65 @@ public class MainActivity extends Activity {
             remember("num.lo",val(lo));remember("num.hi",val(hi));remember("num.qty",val(qty));remember("num.places",""+p);result(result,"Numbers",String.join(", ",out));
         });
     }
+    private final class DieTile extends View {
+        final long face;final int sides;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DieTile(long face,int sides){super(MainActivity.this);this.face=face;this.sides=sides;setContentDescription("Die result "+face);}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float w=getWidth(),h=getHeight(),s=Math.min(w,h)-dp(6),x=(w-s)/2,y=(h-s)/2;
+            p.setColor(0xffdce8f5);c.drawRoundRect(x,y+dp(2),x+s,y+s,dp(13),dp(13),p);
+            p.setColor(0xfff7fbff);c.drawRoundRect(x,y,x+s,y+s-dp(3),dp(13),dp(13),p);p.setColor(BG);
+            if(sides==6){
+                float a=x+s*.25f,b=x+s*.5f,d=x+s*.75f,top=y+s*.24f,mid=y+s*.48f,bottom=y+s*.72f,r=s*.076f;
+                if(face%2==1)c.drawCircle(b,mid,r,p);
+                if(face>=2){c.drawCircle(a,top,r,p);c.drawCircle(d,bottom,r,p);}
+                if(face>=4){c.drawCircle(d,top,r,p);c.drawCircle(a,bottom,r,p);}
+                if(face==6){c.drawCircle(a,mid,r,p);c.drawCircle(d,mid,r,p);}
+            }else{
+                p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);String value=Long.toString(face);p.setTextSize(Math.min(dp(27),s*.8f/Math.max(1,value.length())*1.4f));c.drawText(value,x+s/2,y+s/2-(p.ascent()+p.descent())/2,p);
+            }
+        }
+    }
+    private void displayDice(LinearLayout grid,List<Long> faces,int sides){
+        grid.removeAllViews();for(int i=0;i<Math.min(faces.size(),24);i+=4){
+            LinearLayout r=row();grid.addView(r);for(int j=0;j<4;j++){int k=i+j;
+                View die=k<Math.min(faces.size(),24)?new DieTile(faces.get(k),sides):new View(this);
+                r.addView(die,new LinearLayout.LayoutParams(0,dp(66),1));
+            }
+        }
+    }
     private void diceTool(){
-        heading(content,"Dice roller","Roll one or more dice with custom sides.");LinearLayout c=card(content);
-        EditText qty=num(c,"Number of dice",saved("dice.qty","2")),sides=num(c,"Sides per die",saved("dice.sides","6"));
-        TextView result=resultBox(c);Button roll=button("Roll dice",true,()->{});space(c,10);c.addView(roll);
+        heading(content,"Dice roller","");LinearLayout setup=card(content);
+        setup.addView(text("Choose dice",18,TEXT,true));space(setup,10);
+        int lastSides;try{lastSides=Integer.parseInt(saved("dice.sides","6"));}catch(NumberFormatException e){lastSides=6;}
+        int[] common={4,6,8,10,12,20,100};boolean standard=false;for(int s:common)if(lastSides==s)standard=true;
+        final int[] chosen={standard?lastSides:0};ArrayList<Button> presets=new ArrayList<>();
+        LinearLayout first=row(),second=row();setup.addView(first);space(setup,7);setup.addView(second);space(setup,12);
+        LinearLayout custom=col();setup.addView(custom);EditText sides=num(custom,"Custom sides",String.valueOf(lastSides));
+        Runnable paintPresets=()->{for(int i=0;i<presets.size();i++){int side=i<common.length?common[i]:0;Button b=presets.get(i);boolean active=side==chosen[0];b.setTextColor(active?BG:TEXT);b.setBackground(ripple(active?accent:SECONDARY,12));b.setSelected(active);}custom.setVisibility(chosen[0]==0?View.VISIBLE:View.GONE);};
+        for(int i=0;i<8;i++){final int s=i<common.length?common[i]:0;LinearLayout r=i<4?first:second;if(i%4!=0)spaceHorizontal(r);Button b=button(s==0?"Custom":"D"+s,false,()->{chosen[0]=s;paintPresets.run();});presets.add(b);weight(r,b);}paintPresets.run();
+        setup.addView(text("Number of dice",13,MUTED,true));space(setup,5);LinearLayout countRow=row();setup.addView(countRow);
+        EditText qty=new EditText(this);qty.setTextColor(TEXT);qty.setTextSize(20);qty.setGravity(Gravity.CENTER);qty.setSingleLine(true);qty.setInputType(InputType.TYPE_CLASS_NUMBER);qty.setText(saved("dice.qty","2"));qty.setBackground(bg(FIELD,12));qty.setContentDescription("Number of dice");
+        Button minus=button("−",false,()->{int n=count(qty,100);if(n>1)qty.setText(""+(n-1));});minus.setContentDescription("Remove one die");countRow.addView(minus,new LinearLayout.LayoutParams(dp(52),dp(48)));spaceHorizontal(countRow);countRow.addView(qty,new LinearLayout.LayoutParams(0,dp(48),1));spaceHorizontal(countRow);Button plus=button("+",false,()->{int n=count(qty,100);if(n<100)qty.setText(""+(n+1));});plus.setContentDescription("Add one die");countRow.addView(plus,new LinearLayout.LayoutParams(dp(52),dp(48)));
+        LinearLayout outcome=card(content);TextView total=text("—",40,accent,true);total.setGravity(Gravity.CENTER);outcome.addView(total);
+        TextView label=text("Total",14,MUTED,true);label.setGravity(Gravity.CENTER);outcome.addView(label);
+        LinearLayout grid=col();outcome.addView(grid);TextView individual=text("Roll to see results",15,MUTED,false);individual.setGravity(Gravity.CENTER);individual.setTextIsSelectable(true);outcome.addView(individual);
+        final String[] last={""};
+        Button roll=button("Roll dice",true,()->{});space(outcome,12);outcome.addView(roll);
+        secondary(outcome,"Copy result",()->{if(last[0].isEmpty())error("Roll first");else copy(last[0]);});
         roll.setOnClickListener(v->{try{
-            int n=count(qty,100),s=(int)number(sides,2,1000000);remember("dice.qty",val(qty));remember("dice.sides",val(sides));
-            List<Long> finalRoll=Chance.numbers(1,s,n,false);roll.setEnabled(false);
+            final int n=count(qty,100),s=chosen[0]==0?(int)number(sides,2,1000000):chosen[0];
+            remember("dice.qty",val(qty));remember("dice.sides",""+s);List<Long> finalRoll=Chance.numbers(1,s,n,false);roll.setEnabled(false);
             Runnable animate=new Runnable(){int frame=0;public void run(){
-                if(!"Dice".equals(screen)||!visible){roll.setEnabled(true);return;}
-                if(frame++<7){result.setText(diceFaces(Chance.numbers(1,s,n,false),s));handler.postDelayed(this,50+frame*15);}
-                else{long total=0;for(long x:finalRoll)total+=x;result(result,"Dice",diceFaces(finalRoll,s)+"\nTotal: "+total);roll.setEnabled(true);}
+                if(!"Dice".equals(screen)||!visible||!outcome.isAttachedToWindow()){roll.setEnabled(true);return;}
+                if(frame++<6){displayDice(grid,Chance.numbers(1,s,n,false),s);total.setText("…");handler.postDelayed(this,55+frame*20);}
+                else{
+                    displayDice(grid,finalRoll,s);long sum=0;ArrayList<String> values=new ArrayList<>();for(long value:finalRoll){sum+=value;values.add(Long.toString(value));}
+                    total.setText(""+sum);individual.setText(String.join(" · ",values));last[0]=n+" × D"+s+": "+String.join(", ",values)+"\nTotal: "+sum;TimerStore.history(MainActivity.this,"Dice",last[0]);
+                    if(prefs().getBoolean("haptics",true))roll.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);roll.setEnabled(true);
+                }
             }};animate.run();
         }catch(IllegalArgumentException e){error(e.getMessage());}});
     }
-    private String diceFaces(List<Long> values,int sides){ArrayList<String> out=new ArrayList<>();String[] faces={"⚀","⚁","⚂","⚃","⚄","⚅"};for(long x:values)out.add(sides==6?faces[(int)x-1]:String.valueOf(x));return String.join("  ",out);}
     private static final int[] WHEEL_COLORS={0xff267fbe,0xff4ba6aa,0xffab667d,0xff9174bc,0xffc18c45,0xff527ab1,0xff8c9f64,0xffb96b45};
     private class WheelView extends View {
         private List<String> names=Arrays.asList("A","B","C");private List<Double> weights=Arrays.asList(1.0,1.0,1.0);float rotation=0;private final Paint p=new Paint(3);
@@ -268,29 +419,30 @@ public class MainActivity extends Activity {
     }
     private void wheelTool(){
         heading(content,"Spin the wheel","Let the pointer make the decision.");LinearLayout c=card(content);
-        EditText entries=multiline(c,"Entries (name or name | weight)",saved("wheel.entries","Option A\nOption B\nOption C"));
+        EntryEditor entries=new EntryEditor(c,saved("wheel.entries","Option A\nOption B\nOption C"),"option",false,true,100);
         CheckBox remove=check(c,"Remove winner after spin",false);WheelView wheel=new WheelView();c.addView(wheel,new LinearLayout.LayoutParams(-1,dp(270)));
+        Runnable updateWheel=()->{ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();for(String item:entries.entries){try{weights.add(parseWeight(item));names.add(item.split("\\|",-1)[0].trim());}catch(IllegalArgumentException ignored){}}if(!names.isEmpty())wheel.setSegments(names,weights);else wheel.setSegments(Arrays.asList("Add an option"),Arrays.asList(1.0));wheel.rotation=0;wheel.invalidate();remember("wheel.entries",entries.raw());};entries.changed=updateWheel;updateWheel.run();
         TextView outcome=resultBox(c);Button spin=button("Spin",true,()->{});space(c,10);c.addView(spin);
         spin.setOnClickListener(v->{try{
-            List<String> raw=Chance.lines(val(entries));if(raw.size()>100)throw new IllegalArgumentException("Maximum 100 wheel entries");
+            List<String> raw=Chance.lines(entries.raw());if(raw.size()>100)throw new IllegalArgumentException("Maximum 100 wheel entries");
             ArrayList<String> names=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();
-            for(String item:raw){String[] p=item.split("\\|",-1);if(p.length>2||p[0].trim().isEmpty())throw new IllegalArgumentException("Use name | weight");names.add(p[0].trim());try{weights.add(p.length==2?Double.parseDouble(p[1].trim()):1.0);}catch(NumberFormatException e){throw new IllegalArgumentException("Invalid weight");}}
+            for(String item:raw){String[] p=item.split("\\|",-1);names.add(p[0].trim());weights.add(parseWeight(item));}
             int winner=Chance.weighted(weights);double total=0,before=0;for(int i=0;i<weights.size();i++){if(i<winner)before+=weights.get(i);total+=weights.get(i);}
             float target=(float)(360-(before+weights.get(winner)/2)/total*360);float current=wheel.rotation%360;float delta=(target-current+360)%360;
             wheel.setSegments(names,weights);spin.setEnabled(false);entries.setEnabled(false);
             android.animation.ValueAnimator anim=android.animation.ValueAnimator.ofFloat(wheel.rotation,wheel.rotation+1440+delta);anim.setDuration(2200);anim.setInterpolator(new DecelerateInterpolator());anim.addUpdateListener(a->{wheel.rotation=(float)a.getAnimatedValue();wheel.invalidate();});
-            anim.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){result(outcome,"Wheel",names.get(winner));if(remove.isChecked()){raw.remove(winner);entries.setText(String.join("\n",raw));}remember("wheel.entries",entries.getText().toString());spin.setEnabled(true);entries.setEnabled(true);}});anim.start();
+            anim.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){result(outcome,"Wheel",names.get(winner));if(remove.isChecked()){raw.remove(winner);entries.set(String.join("\n",raw));updateWheel.run();}remember("wheel.entries",entries.raw());spin.setEnabled(true);entries.setEnabled(true);}});anim.start();
         }catch(IllegalArgumentException e){error(e.getMessage());}});
     }
     private void listTool(String tool){
-        heading(content,tool.equals("Picker")?"Item picker":tool.equals("Shuffle")?"List shuffler":"Team generator","One item per line. Save lists to reuse them across tools.");
-        LinearLayout c=card(content);EditText entries=multiline(c,"Items",saved("list.entries",""));EditText presetName=str(c,"List name","");
-        secondary(c,"Save named list",()->{Chance.lines(val(entries));if(val(presetName).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=readLists();TimerStore.put(lists,val(presetName),val(entries));prefs().edit().putString("lists",lists.toString()).commit();error("List saved");});
-        secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.setText(lists.optString(keys.get(w)));presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
+        heading(content,tool.equals("Picker")?"Item picker":tool.equals("Shuffle")?"List shuffler":"Team generator","");
+        LinearLayout c=card(content);EntryEditor entries=new EntryEditor(c,saved("list.entries",""),"item",false,false,500);entries.changed=()->remember("list.entries",entries.raw());EditText presetName=str(c,"Save as (optional)","");
+        secondary(c,"Save named list",()->{Chance.lines(entries.raw());if(val(presetName).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=readLists();TimerStore.put(lists,val(presetName),entries.raw());prefs().edit().putString("lists",lists.toString()).commit();error("List saved");});
+        secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
         space(c,10);EditText amount=tool.equals("Shuffle")?null:num(c,tool.equals("Teams")?"Number of teams":"Number to pick","2");
         CheckBox unique=tool.equals("Picker")?check(c,"Without replacement",true):null;
         TextView result=resultBox(c);action(c,tool.equals("Picker")?"Pick items":tool.equals("Teams")?"Make teams":"Shuffle",()->{
-            List<String> items=Chance.lines(val(entries));remember("list.entries",val(entries));Collections.shuffle(items,Chance.RNG);
+            List<String> items=Chance.lines(entries.raw());remember("list.entries",entries.raw());Collections.shuffle(items,Chance.RNG);
             ArrayList<String> output=new ArrayList<>();
             if(tool.equals("Shuffle"))output.addAll(items);
             else if(tool.equals("Picker")){int n=count(amount,500);if(unique.isChecked()&&n>items.size())throw new IllegalArgumentException("Not enough items");for(int i=0;i<n;i++)output.add(unique.isChecked()?items.get(i):items.get((int)Chance.integer(0,items.size()-1)));}

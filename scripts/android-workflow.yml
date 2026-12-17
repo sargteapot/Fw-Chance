@@ -33,7 +33,7 @@ jobs:
           fi
       - run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
       - name: Sign verified candidate
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[signed candidate]'))
         env:
           KEY_B64: ${{ secrets.FW_CHANCE_KEYSTORE_B64 }}
           STORE_PASS: ${{ secrets.FW_CHANCE_STORE_PASSWORD }}
@@ -50,9 +50,12 @@ jobs:
           "$BT/apksigner" verify --verbose --print-certs FW-Chance-1.apk | tee signer.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signer.txt)"
           test "$actual" = "$EXPECTED"
+          "$BT/aapt2" dump badging FW-Chance-1.apk | tee badging.txt
+          grep -F "package: name='nz.co.fordwalls.chance' versionCode='1' versionName='0.1.0-alpha'" badging.txt
+          ! grep -q 'application-debuggable' badging.txt
           sha256sum FW-Chance-1.apk
       - name: Candidate artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[signed candidate]'))
         uses: actions/upload-artifact@v4
         with:
           name: FW-Chance-signed-candidate

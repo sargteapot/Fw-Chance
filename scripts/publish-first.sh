@@ -15,7 +15,14 @@ test "$answer" = CONFIRMED
 run="${1:?Supply the successful signed candidate workflow run ID}"
 test "$(gh run view "$run" -R "$repo" --json conclusion --jq .conclusion)" = success
 test "$(gh run view "$run" -R "$repo" --json workflowName --jq .workflowName)" = "Android build"
-test "$(gh run view "$run" -R "$repo" --json event --jq .event)" = workflow_dispatch
+event="$(gh run view "$run" -R "$repo" --json event --jq .event)"
+case "$event" in
+  workflow_dispatch) ;;
+  push)
+    sha="$(gh run view "$run" -R "$repo" --json headSha --jq .headSha)"
+    gh api "repos/$repo/commits/$sha" --jq .commit.message | grep -F '[signed candidate]' >/dev/null ;;
+  *) echo "Not an explicit signed candidate"; exit 1 ;;
+esac
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 gh run download "$run" -R "$repo" -n FW-Chance-signed-candidate -D "$tmp"
 test -s "$tmp/FW-Chance-1.apk"

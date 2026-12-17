@@ -10,3 +10,5 @@ Leave it to chance. An offline native Android randomness toolbox with persistent
 Android 26+, SDK 35, Java 17. Android exact-alarm and notification permission may be required. Swiping recent apps does not cancel system alarms; device force-stop, restrictions, notification settings or power management may prevent or delay delivery. Boot recovery starts after Android delivers BOOT_COMPLETED (typically after unlock).
 
 Build with Gradle 8.9: `gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`. Do not install or distribute a debug APK as the permanent identity. Use the owner-controlled permanent signing setup and candidate workflow in this repository, then verify the certificate and device behavior before public promotion.
+
+Task and consequence text supports parenthesized inclusive integer ranges; e.g. `Read (5-10) pages for (2-5) minutes`. Each placeholder is drawn independently when the task or consequence is issued. Add, edit, remove, bulk edit or preview entries, and insert a range without needing to type the syntax. Dice offers presets, custom sides, a count stepper and graphical dice.
