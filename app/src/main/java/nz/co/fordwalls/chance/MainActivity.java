@@ -78,10 +78,22 @@ public class MainActivity extends Activity {
         e.setId(View.generateViewId());caption.setLabelFor(e.getId());e.setMinHeight(dp(48));
         if(multi){e.setMinLines(3);e.setMaxLines(8);e.setGravity(Gravity.TOP);}
         e.setPadding(dp(12),dp(10),dp(12),dp(10));e.setBackground(bg(FIELD,11));e.setText(value);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(5);lp.bottomMargin=dp(12);p.addView(e,lp);return e;
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(5);lp.bottomMargin=dp(12);
+        boolean signed=(type & InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_NUMBER && (type & InputType.TYPE_NUMBER_FLAG_SIGNED)!=0;
+        if(signed){
+            LinearLayout r=row();p.addView(r,lp);e.setMinWidth(0);r.addView(e,new LinearLayout.LayoutParams(0,-2,1));spaceHorizontal(r);
+            Button sign=button("±",false,()->{
+                e.setText(Chance.toggleSign(val(e)));e.setSelection(e.length());
+            });
+            sign.setTextSize(24);sign.setContentDescription("Change sign of "+label+" between positive and negative");
+            r.addView(sign,new LinearLayout.LayoutParams(dp(52),dp(48)));
+        }else p.addView(e,lp);
+        return e;
     }
     private EditText str(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_TEXT,false);}
-    private EditText num(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED,false);}
+    private EditText num(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_NUMBER,false);}
+    private EditText signedNum(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED,false);}
+    private void signHint(LinearLayout p){p.addView(text("Tap ± to switch between positive and negative.",13,MUTED,false));space(p,8);}
     private EditText multiline(LinearLayout p,String label,String value){return field(p,label,value,InputType.TYPE_CLASS_TEXT,true);}
     private CheckBox check(LinearLayout p,String label,boolean value){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(TEXT);c.setTextSize(15);c.setMinHeight(dp(48));c.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{accent,MUTED}));c.setChecked(value);p.addView(c);return c;}
     private Spinner choice(LinearLayout p,String label,String[] options,int selected){
@@ -210,10 +222,11 @@ public class MainActivity extends Activity {
         EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
         EditText weightField=weighted?field(body,"Weight (1 = normal chance)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
         if(template){
-            TextView preview=text("Use (5-10) to insert a random whole number.",13,MUTED,false);body.addView(preview);
+            TextView preview=text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false);body.addView(preview);
             secondary(body,"+ Insert random number",()->{
                 LinearLayout range=col();range.setPadding(dp(20),dp(8),dp(20),0);
-                EditText lo=num(range,"Minimum","5"),hi=num(range,"Maximum","10");
+                signHint(range);
+                EditText lo=signedNum(range,"Minimum","5"),hi=signedNum(range,"Maximum","10");
                 AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(range).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
                 dlg.show();dlg.getButton(-1).setOnClickListener(v->{try{
                     long a=number(lo,-1000000000,1000000000),b=number(hi,-1000000000,1000000000);if(a>b)throw new IllegalArgumentException("Minimum must not exceed maximum");
@@ -298,8 +311,8 @@ public class MainActivity extends Activity {
         String routineText=t.optString("routine");ArrayList<String> migrated=new ArrayList<>();for(String s:routineText.split("\\r?\\n"))if(!s.trim().isEmpty())migrated.add(Templates.legacyRoutine(s.trim()));
         RadioGroup resultMode=options(q,new String[]{"Reminder only","Random number","Choose a random task"},!routineText.trim().isEmpty()?2:t.optBoolean("number",false)?1:0);
         LinearLayout numberPanel=col();q.addView(numberPanel);
-        EditText label=str(numberPanel,"Label (e.g. push-ups)",t.optString("label",""));LinearLayout nr=row();numberPanel.addView(nr);LinearLayout nl=col(),nh=col();weight(nr,nl);spaceHorizontal(nr);weight(nr,nh);
-        EditText low=num(nl,"Minimum",t.optString("low","1")),high=num(nh,"Maximum",t.optString("high","10"));
+        EditText label=str(numberPanel,"Label (e.g. candies next round)",t.optString("label",""));signHint(numberPanel);
+        EditText low=signedNum(numberPanel,"Minimum",t.optString("low","1")),high=signedNum(numberPanel,"Maximum",t.optString("high","10"));
         LinearLayout taskList=col();q.addView(taskList);taskList.addView(text("Add tasks such as Read (5-10) pages. Each range is drawn when the alarm goes off.",14,MUTED,false));space(taskList,8);
         EntryEditor routine=new EntryEditor(taskList,String.join("\n",migrated),"task",true,false,500);
         Runnable resultVisibility=()->{numberPanel.setVisibility(selected(resultMode)==1?View.VISIBLE:View.GONE);taskList.setVisibility(selected(resultMode)==2?View.VISIBLE:View.GONE);};resultMode.setOnCheckedChangeListener((g,id)->resultVisibility.run());resultVisibility.run();
@@ -307,7 +320,7 @@ public class MainActivity extends Activity {
         CheckBox timedTask=check(taskCard,"Set a time limit",t.optBoolean("timedTask"));
         LinearLayout deadline=col();taskCard.addView(deadline);DurationEditor taskTime=new DurationEditor(deadline,t.optLong("taskMinMs",300000),t.optLong("taskMaxMs",300000));
         deadline.addView(text("On timeout, the task is marked failed. If you add consequences below, one is randomly chosen.",14,MUTED,false));space(deadline,10);
-        deadline.addView(text("Consequences (optional)",18,TEXT,true));space(deadline,4);deadline.addView(text("Example: Read (5-10) extra pages",14,MUTED,false));space(deadline,8);
+        deadline.addView(text("Consequences (optional)",18,TEXT,true));space(deadline,4);deadline.addView(text("Example: (-5-4) candies next round",14,MUTED,false));space(deadline,8);
         EntryEditor consequences=new EntryEditor(deadline,t.optString("consequences"),"consequence",true,false,500);
         LinearLayout extra=card(content);heading(extra,"Options","");
         CheckBox wait=check(extra,"Wait for Done before repeating",t.optBoolean("wait")),hidden=check(extra,"Hide reminder countdown",t.optBoolean("hidden",true)),silent=check(extra,"Silent notification",t.optBoolean("silent"));
@@ -332,7 +345,7 @@ public class MainActivity extends Activity {
     }
     private void spaceHorizontal(LinearLayout r){r.addView(new View(this),new LinearLayout.LayoutParams(dp(9),1));}
     private void numberTool(){
-        heading(content,"Number generator","Whole numbers or fixed decimal precision.");LinearLayout c=card(content);
+        heading(content,"Number generator","Whole numbers or fixed decimal precision.");LinearLayout c=card(content);signHint(c);
         EditText lo=field(c,"Minimum",saved("num.lo","1"),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED|InputType.TYPE_NUMBER_FLAG_DECIMAL,false),hi=field(c,"Maximum",saved("num.hi","100"),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED|InputType.TYPE_NUMBER_FLAG_DECIMAL,false);
         EditText qty=num(c,"How many?",saved("num.qty","1"));Spinner places=choice(c,"Decimal places",new String[]{"0","1","2","3","4"},Integer.parseInt(saved("num.places","0")));CheckBox unique=check(c,"Only unique results",false);
         TextView result=resultBox(c);action(c,"Generate",()->{

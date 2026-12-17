@@ -12,3 +12,5 @@ Android 26+, SDK 35, Java 17. Android exact-alarm and notification permission ma
 Build with Gradle 8.9: `gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`. Do not install or distribute a debug APK as the permanent identity. Use the owner-controlled permanent signing setup and candidate workflow in this repository, then verify the certificate and device behavior before public promotion.
 
 Task and consequence text supports parenthesized inclusive integer ranges; e.g. `Read (5-10) pages for (2-5) minutes`. Each placeholder is drawn independently when the task or consequence is issued. Add, edit, remove, bulk edit or preview entries, and insert a range without needing to type the syntax. Dice offers presets, custom sides, a count stepper and graphical dice.
+
+Signed numeric inputs include a dedicated ± button for each bound. Example: `(-5-4) candies next round` draws a whole number from negative five to positive four, inclusive. Both-negative ranges such as `(-10--5)` work too. Duration, count and weight fields remain non-negative.

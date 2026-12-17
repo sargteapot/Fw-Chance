@@ -18,4 +18,15 @@ public class TemplatesTest {
     @Test(expected=IllegalArgumentException.class) public void overflowingRejected(){Templates.validate("(0-999999999999999999999999999999)");}
     @Test public void safeLegacyFallback(){assertEquals("Do (10-5)",Templates.safeExpand("Do (10-5)"));assertEquals("6 push-ups",Templates.expand(Templates.legacyRoutine("push-ups | 6 | 6")));}
     @Test public void ordinaryParenthesesStay(){assertEquals("Read (if free), (week 5)",Templates.expand("Read (if free), (week 5)"));}
+    @Test public void signedRangeSpansZero(){
+        Random rng=new Random(1234);Set<Integer> seen=new HashSet<>();
+        for(int i=0;i<500;i++){String result=Templates.expand("(-5-4) candies next round",rng);int n=Integer.parseInt(result.split(" ")[0]);assertTrue(n>=-5&&n<=4);seen.add(n);}
+        assertEquals(10,seen.size());assertTrue(seen.contains(0));assertTrue(seen.contains(-5));assertTrue(seen.contains(4));
+    }
+    @Test public void allNegativeRange(){
+        Random rng=new Random(83);for(int i=0;i<100;i++){int n=Integer.parseInt(Templates.expand("(-10--5)",rng));assertTrue(n>=-10&&n<=-5);}
+    }
+    @Test public void easySignTogglePreservesDigits(){
+        assertEquals("-5",Chance.toggleSign("5"));assertEquals("5",Chance.toggleSign("-5"));assertEquals("-4.50",Chance.toggleSign("+4.50"));assertEquals("4.50",Chance.toggleSign("-4.50"));assertEquals("-",Chance.toggleSign(""));assertEquals("",Chance.toggleSign("-"));assertEquals("-0",Chance.toggleSign("0"));
+    }
 }

@@ -6,6 +6,13 @@ import java.math.RoundingMode;
 
 final class Chance {
     static final Random RNG = new SecureRandom();
+    /** Change only the sign, preserving editable digits and decimal precision. */
+    static String toggleSign(String value) {
+        String text=value.trim();
+        if(text.startsWith("-"))return text.substring(1);
+        if(text.startsWith("+"))return "-"+text.substring(1);
+        return "-"+text;
+    }
     static long integer(long min, long max, Random rng) {
         if(min>max || min < -1000000000000L || max > 1000000000000L) throw new IllegalArgumentException("Invalid range");
         long n=max-min+1, bits, value;
