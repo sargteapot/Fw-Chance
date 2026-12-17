@@ -14,6 +14,9 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.*;
 import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import java.util.function.BooleanSupplier;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
@@ -295,13 +298,17 @@ public class MainActivity extends Activity {
     }
     private int selected(RadioGroup r){for(int i=0;i<r.getChildCount();i++)if(r.getChildAt(i).getId()==r.getCheckedRadioButtonId())return i;return 0;}
     private interface Accepted {void accept(String value);}
-    private void textDialog(String title,String original,boolean template,boolean weighted,Accepted accepted){
+    private void textDialog(String title,String original,boolean template,boolean weighted,BooleanSupplier canAddMore,Accepted accepted){
+        boolean adding=canAddMore!=null;
         LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
         String[] split=weighted?original.split("\\|",-1):new String[]{original};
         EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
         EditText weightField=weighted?field(body,"Weight (1 = normal chance)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        TextView addedStatus=adding?text("Type an item, then press Enter or Add. Press Done when finished.",13,MUTED,false):null;
+        if(adding)body.addView(addedStatus);
+        TextView preview=template?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
         if(template){
-            TextView preview=text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false);body.addView(preview);
+            body.addView(preview);
             secondary(body,"+ Insert random number",()->{
                 LinearLayout range=col();range.setPadding(dp(20),dp(8),dp(20),0);
                 signHint(range);
@@ -316,9 +323,11 @@ public class MainActivity extends Activity {
             secondary(body,"Preview random result",()->{Templates.validate(val(entry));preview.setText((Templates.hasTracked(val(entry))?"Sample before balance limits: ":"Example: ")+Templates.expand(val(entry)));});
         }
         ScrollView sc=new ScrollView(this);sc.addView(body);
-        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
-        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        dlg.getButton(-1).setOnClickListener(v->{try{
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
+        final int[] added={0};
+        entry.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        if(adding)entry.setImeActionLabel("Add",EditorInfo.IME_ACTION_DONE);
+        Runnable submit=()->{try{
             String value=val(entry);if(value.isEmpty()||value.contains("\n")||value.contains("\r"))throw new IllegalArgumentException("Enter a single, non-empty item");
             if(template)Templates.validate(value);
             if(weighted){
@@ -327,8 +336,32 @@ public class MainActivity extends Activity {
                 if(!Double.isFinite(w)||w<=0||w>1000000000)throw new IllegalArgumentException("Enter a positive weight up to one billion");
                 if(w!=1)value+=" | "+Double.toString(w);
             }
-            accepted.accept(value);dlg.dismiss();
-        }catch(IllegalArgumentException e){entry.setError(e.getMessage());}});
+            accepted.accept(value);
+            if(!adding){dlg.dismiss();return;}
+            if(!canAddMore.getAsBoolean()){dlg.dismiss();error("List is full");return;}
+            added[0]++;
+            entry.setText("");entry.setError(null);
+            if(weightField!=null){weightField.setText("1");weightField.setError(null);}
+            if(preview!=null)preview.setText("Use (5-10) or (-5-4) for a random whole number.");
+            addedStatus.setText(added[0]+" added • Enter another, or tap Done");
+            entry.requestFocus();
+            sc.smoothScrollTo(0,0);
+        }catch(IllegalArgumentException e){entry.setError(e.getMessage());entry.requestFocus();}};
+        TextView.OnEditorActionListener enter=(view,actionId,event)->{
+            if(event!=null){
+                if(event.getKeyCode()!=KeyEvent.KEYCODE_ENTER&&event.getKeyCode()!=KeyEvent.KEYCODE_NUMPAD_ENTER)return false;
+                if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)submit.run();
+                return true;
+            }
+            if(actionId==EditorInfo.IME_ACTION_DONE||actionId==EditorInfo.IME_ACTION_GO||actionId==EditorInfo.IME_NULL){submit.run();return true;}
+            return false;
+        };
+        entry.setOnEditorActionListener(enter);
+        if(weightField!=null){weightField.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);weightField.setOnEditorActionListener(enter);}
+        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.getButton(-1).setOnClickListener(v->submit.run());
+        entry.requestFocus();
+        entry.post(()->{if(dlg.isShowing())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(entry,InputMethodManager.SHOW_IMPLICIT);});
     }
     private final class EntryEditor {
         final ArrayList<String> entries=new ArrayList<>();final LinearLayout rows,section;final String singular;
@@ -344,7 +377,7 @@ public class MainActivity extends Activity {
         void setEnabled(boolean yes){enabled=yes;render();}
         void edit(int index){
             if(!enabled)return;
-            textDialog(index<0?"Add "+singular:"Edit "+singular,index<0?"":entries.get(index),template,weighted,value->{
+            textDialog(index<0?"Add "+singular:"Edit "+singular,index<0?"":entries.get(index),template,weighted,index<0?()->entries.size()<limit:null,value->{
                 if(index<0){if(entries.size()>=limit)throw new IllegalArgumentException("List is full");entries.add(value);}else entries.set(index,value);
                 render();changed.run();
             });
@@ -591,7 +624,7 @@ public class MainActivity extends Activity {
         heading(content,tool.equals("Picker")?"Item picker":tool.equals("Shuffle")?"List shuffler":"Team generator","");
         LinearLayout c=card(content);EntryEditor entries=new EntryEditor(c,saved("list.entries",""),"item",false,false,500);entries.changed=()->remember("list.entries",entries.raw());EditText presetName=str(c,"Save as (optional)","");
         secondary(c,"Save named list",()->{Chance.lines(entries.raw());if(val(presetName).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=readLists();TimerStore.put(lists,val(presetName),entries.raw());prefs().edit().putString("lists",lists.toString()).commit();error("List saved");});
-        secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
+        secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));entries.changed.run();presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
         space(c,10);EditText amount=tool.equals("Shuffle")?null:num(c,tool.equals("Teams")?"Number of teams":"Number to pick","2");
         CheckBox unique=tool.equals("Picker")?check(c,"Without replacement",true):null;
         TextView result=resultBox(c);action(c,tool.equals("Picker")?"Pick items":tool.equals("Teams")?"Make teams":"Shuffle",()->{
