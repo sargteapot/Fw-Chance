@@ -87,13 +87,34 @@ final class TimerStore {
     static String balanceSummary(JSONObject t){
         return "Balance: "+t.optLong("balance")+" ("+t.optLong("totalMin")+" to "+t.optLong("totalMax")+")";
     }
-    static String expandLimited(JSONObject t,String value){
-        if(!t.optBoolean("limit")||!Templates.hasTracked(value))return Templates.safeExpand(value);
+    static String quotaSummary(JSONObject t){
+        long max=t.optLong("quotaMax"),used=t.optLong("quotaUsed");
+        return "Quota: "+used+" / "+max+" used • "+(max-used)+" left";
+    }
+    static boolean quotaExhausted(JSONObject t){
+        if(!t.optBoolean("quota"))return false;
         try{
-            Templates.TrackedResult r=Templates.expandTracked(value,t.optLong("totalMin"),t.optLong("totalMax"),t.optLong("balance"),Chance.RNG);
-            put(t,"balance",r.total);
-            return r.text+"\n"+balanceSummary(t)+(r.blocked?" • No valid change for a tracked range":"");
-        }catch(IllegalArgumentException e){return "Tracked range could not be drawn; balance unchanged";}
+            long max=t.optLong("quotaMax"),used=t.optLong("quotaUsed");boolean refill=t.optBoolean("quotaRefill"),partial=t.optBoolean("quotaPartial",true);
+            if(used>=max&&!refill)return true;
+            if(t.optBoolean("number")&&Quota.canDraw(max,used,t.optLong("low"),t.optLong("high"),refill,partial))return false;
+            if(Templates.quotaCanDraw(t.optString("routine"),max,used,refill,partial))return false;
+            if(t.optBoolean("timedTask")&&Templates.quotaCanDraw(t.optString("consequences"),max,used,refill,partial))return false;
+            return true;
+        }catch(IllegalArgumentException e){return true;}
+    }
+    static void stopRunning(JSONObject t){
+        put(t,"state","stopped");put(t,"due",0);put(t,"generation",UUID.randomUUID().toString());
+    }
+    static void repeatOrStop(JSONObject t){
+        if(t.optBoolean("repeat",true)&&!quotaExhausted(t))setRunning(t,duration(t));else stopRunning(t);
+    }
+    static String expandLimited(JSONObject t,String value){
+        if(!Templates.hasTracked(value)&&!Templates.hasQuota(value))return Templates.safeExpand(value);
+        try{
+            Templates.BoundedResult r=Templates.expandBounded(value,t.optBoolean("limit"),t.optLong("totalMin"),t.optLong("totalMax"),t.optLong("balance"),t.optBoolean("quota"),t.optLong("quotaMax"),t.optLong("quotaUsed"),t.optBoolean("quotaRefill"),t.optBoolean("quotaPartial",true),Chance.RNG);
+            if(r.balanceDraws>0)put(t,"balance",r.balance);if(r.quotaDraws>0)put(t,"quotaUsed",r.used);
+            return r.text+(r.balanceDraws>0?"\n"+balanceSummary(t):"")+(r.quotaDraws>0?"\n"+quotaSummary(t):"")+(r.partial?" • Remainder used":"")+(r.blocked?" • No valid change for a tracked range":"");
+        }catch(IllegalArgumentException e){return "Tracked range could not be drawn; totals unchanged";}
     }
     static String generate(JSONObject t){
         String routine=t.optString("routine");
@@ -103,6 +124,13 @@ final class TimerStore {
                 String selected=items.get((int)Chance.integer(0,items.size()-1));
                 return expandLimited(t,Templates.legacyRoutine(selected));
             }catch(IllegalArgumentException ignored){return Templates.safeExpand(t.optString("name"));}
+        }
+        if(t.optBoolean("number")&&t.optBoolean("quota")){
+            try{
+                Quota.Draw d=Quota.next(t.optLong("quotaMax"),t.optLong("quotaUsed"),t.optLong("low"),t.optLong("high"),t.optBoolean("quotaRefill"),t.optBoolean("quotaPartial",true));
+                put(t,"quotaUsed",d.used);
+                return (d.change+" "+Templates.safeExpand(t.optString("label"))).trim()+"\n"+quotaSummary(t)+(d.partial?" • Remainder used":"")+(d.blocked?" • No valid change":"");
+            }catch(IllegalArgumentException e){return "Invalid quota settings; total unchanged";}
         }
         if(t.optBoolean("number")&&t.optBoolean("limit")){
             try{
@@ -128,6 +156,7 @@ final class TimerStore {
         PendingIntent go=PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         boolean task="task".equals(t.optString("state"));
         String body=t.optString("result")+(task?" • Complete by "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))):"");
+        if("stopped".equals(t.optString("state"))&&quotaExhausted(t))body+=" • Quota limit reached; timer stopped";
         Notification.Builder b=new Notification.Builder(c,t.optBoolean("silent")||t.optBoolean("muted")?QUIET:LOUD)
           .setSmallIcon(R.drawable.ic_alarm).setContentTitle(t.optString("name"))
           .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
@@ -154,8 +183,7 @@ final class TimerStore {
         }
         put(t,"lastOutcome",result);put(t,"result",result);put(t,"event",UUID.randomUUID().toString());
         put(t,"failureNotice",!success);put(t,"successNotice",success);put(t,"muted",success);
-        if(t.optBoolean("repeat",true))setRunning(t,duration(t));
-        else {put(t,"state","stopped");put(t,"due",0);}
+        repeatOrStop(t);
         save(c,list);schedule(c,t);history(c,t.optString("name"),result);
         c.getSystemService(NotificationManager.class).cancel(t.optString("id"),1);
         notifyAlert(c,t);
@@ -175,6 +203,7 @@ final class TimerStore {
         }
         if(t.optLong("due")>now){schedule(c,t);return;}
         if("task".equals(state)){finishTask(c,list,t,false);return;}
+        if(!t.optBoolean("snoozed")&&quotaExhausted(t)){stopRunning(t);save(c,list);return;}
         String value=t.optBoolean("snoozed")?t.optString("result"):generate(t);
         put(t,"snoozed",false);put(t,"result",value);put(t,"event",UUID.randomUUID().toString());
         put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",false);
@@ -182,8 +211,7 @@ final class TimerStore {
             long seconds=Chance.integer(t.optLong("taskMinMs")/1000,t.optLong("taskMaxMs")/1000);
             put(t,"state","task");setDue(t,System.currentTimeMillis(),seconds*1000);
         }else if(t.optBoolean("wait")){put(t,"state","waiting");put(t,"due",0);}
-        else if(t.optBoolean("repeat",true))setRunning(t,duration(t));
-        else {put(t,"state","stopped");put(t,"due",0);}
+        else repeatOrStop(t);
         save(c,list);schedule(c,t);history(c,t.optString("name"),value);notifyAlert(c,t);
     }
     static void command(Context c,String id,String event,String command){
@@ -199,15 +227,20 @@ final class TimerStore {
         if("task".equals(state)&&("pause".equals(command)||"snooze".equals(command)||"skip".equals(command)))return;
         switch(command){
             case "done": case "skip":
-                if("waiting".equals(state)){if(t.optBoolean("repeat",true))setRunning(t,duration(t));else put(t,"state","stopped");}
+                if("waiting".equals(state))repeatOrStop(t);
                 clearEvent(c,t);break;
             case "snooze":
                 cancel(c,t);put(t,"snoozed",true);setRunning(t,300000);clearEvent(c,t);break;
             case "pause":
                 cancel(c,t);put(t,"remaining","running".equals(state)?Math.max(1000,activeRemaining(t,System.currentTimeMillis())):duration(t));
                 put(t,"state","paused");clearEvent(c,t);break;
+            case "resetQuota":
+                if(!t.optBoolean("quota")||"task".equals(state)||"waiting".equals(state))return;
+                cancel(c,t);clearEvent(c,t);put(t,"quotaUsed",0);put(t,"snoozed",false);
+                if(quotaExhausted(t))stopRunning(t);else setRunning(t,duration(t));break;
             case "resume":
                 if(!"paused".equals(state)&&!"stopped".equals(state))return;
+                if(quotaExhausted(t))return;
                 setRunning(t,"paused".equals(state)?t.optLong("remaining",1000):duration(t));break;
             case "stop":
                 cancel(c,t);put(t,"state","stopped");put(t,"snoozed",false);clearEvent(c,t);break;

@@ -166,7 +166,7 @@ public class MainActivity extends Activity {
         if("task".equals(state))return "Task in progress • "+duration(TimerStore.activeRemaining(t,now))+" left";
         if("waiting".equals(state))return "Awaiting acknowledgement • "+t.optString("result");
         if("paused".equals(state))return "Paused • "+duration(t.optLong("remaining"));
-        return "Stopped";
+        return TimerStore.quotaExhausted(t)?"Quota reached • Reset to restart":"Stopped";
     }
     private String clock(int minute){
         java.time.LocalTime t=java.time.LocalTime.of(minute/60,minute%60);
@@ -262,12 +262,14 @@ public class MainActivity extends Activity {
             c.addView(text(duration(t.optLong("minMs"))+" – "+duration(t.optLong("maxMs"))+(t.optBoolean("repeat",true)?" • Repeats":" • One-shot"),13,MUTED,false));
             if(t.optBoolean("activeHours")){space(c,4);c.addView(text(scheduleSummary(t),13,MUTED,false));}
             if(t.optBoolean("limit")){space(c,4);c.addView(text(TimerStore.balanceSummary(t),15,accent,true));}
+            if(t.optBoolean("quota")){space(c,4);c.addView(text(TimerStore.quotaSummary(t),15,accent,true));}
             if(!t.optString("result").isEmpty()){space(c,5);c.addView(text("Last: "+t.optString("result"),15,TEXT,false));}
             LinearLayout r=row();space(c,9);c.addView(r);
             if("task".equals(state)){
                 weight(r,button("Silence",false,()->timerCommand(id,"silence")));spaceHorizontal(r);weight(r,button("Task completed",true,()->timerCommand(id,"done")));
             }else if("waiting".equals(state)){weight(r,button("Done",true,()->timerCommand(id,"done")));weight(r,button("Skip",false,()->timerCommand(id,"skip")));weight(r,button("Snooze",false,()->timerCommand(id,"snooze")));}
             else if("running".equals(state))weight(r,button("Pause",true,()->timerCommand(id,"pause")));
+            else if(TimerStore.quotaExhausted(t))weight(r,button("Reset quota & restart",true,()->new AlertDialog.Builder(this).setTitle("Reset the quota?").setMessage("This clears the used total and restarts the timer.").setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,w)->{if(!TimerStore.notifications(this)){requestNotifications();return;}timerCommand(id,"resetQuota");}).show()));
             else weight(r,button("Start",true,()->{if(!TimerStore.notifications(this)){requestNotifications();return;}timerCommand(id,"resume");}));
             if(!"stopped".equals(state)&&!"task".equals(state)){spaceHorizontal(r);weight(r,button("Stop",false,()->timerCommand(id,"stop")));}
             if("task".equals(state))secondary(c,"Mark task failed",()->new AlertDialog.Builder(this).setTitle("Mark this task failed?").setNegativeButton("Cancel",null).setPositiveButton("Fail task",(d,w)->timerCommand(id,"fail")).show());
@@ -313,14 +315,15 @@ public class MainActivity extends Activity {
                 LinearLayout range=col();range.setPadding(dp(20),dp(8),dp(20),0);
                 signHint(range);
                 EditText lo=signedNum(range,"Minimum","5"),hi=signedNum(range,"Maximum","10");
-                CheckBox tracked=check(range,"Count towards running total",false);
-                AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(range).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
+                RadioGroup tracking=options(range,new String[]{"Independent random result","Count towards running balance","Count towards total quota"},0);
+                ScrollView rangeScroll=new ScrollView(this);rangeScroll.addView(range);
+                AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(rangeScroll).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
                 dlg.show();dlg.getButton(-1).setOnClickListener(v->{try{
                     long a=number(lo,-1000000000,1000000000),b=number(hi,-1000000000,1000000000);if(a>b)throw new IllegalArgumentException("Minimum must not exceed maximum");
-                    int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(tracked.isChecked()?"balance:":"")+a+"-"+b+")");dlg.dismiss();
+                    int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(selected(tracking)==1?"balance:":selected(tracking)==2?"quota:":"")+a+"-"+b+")");dlg.dismiss();
                 }catch(IllegalArgumentException e){error(e.getMessage());}});
             });
-            secondary(body,"Preview random result",()->{Templates.validate(val(entry));preview.setText((Templates.hasTracked(val(entry))?"Sample before balance limits: ":"Example: ")+Templates.expand(val(entry)));});
+            secondary(body,"Preview random result",()->{Templates.validate(val(entry));preview.setText(((Templates.hasTracked(val(entry))||Templates.hasQuota(val(entry)))?"Sample before limits: ":"Example: ")+Templates.expand(val(entry)));});
         }
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
@@ -442,6 +445,17 @@ public class MainActivity extends Activity {
         if(old!=null&&t.has("balance"))limitPanel.addView(text("Saved "+TimerStore.balanceSummary(t),14,accent,true));else resetBalance.setVisibility(View.GONE);
         limitPanel.setVisibility(limit.isChecked()?View.VISIBLE:View.GONE);
         limit.setOnCheckedChangeListener((b,v)->limitPanel.setVisibility(v?View.VISIBLE:View.GONE));
+        LinearLayout quotaCard=card(content);heading(quotaCard,"Total quota","");
+        CheckBox quota=check(quotaCard,"Set an all-time maximum",t.optBoolean("quota"));
+        LinearLayout quotaPanel=col();quotaCard.addView(quotaPanel);
+        quotaPanel.addView(text("Set the total supply. Each issued quantity uses part of it. Timers stop when no valid draw remains.",14,MUTED,false));
+        EditText quotaMax=num(quotaPanel,"Maximum total",t.optString("quotaMax","100"));
+        CheckBox quotaRefill=check(quotaPanel,"Negative results return items to the quota",t.optBoolean("quotaRefill"));
+        CheckBox quotaPartial=check(quotaPanel,"Allow a smaller final draw to use the remainder",t.optBoolean("quotaPartial",true));
+        CheckBox resetQuota=check(quotaPanel,"Reset used total to zero on save",false);
+        if(t.has("quotaUsed"))quotaPanel.addView(text(TimerStore.quotaSummary(t),14,accent,true));else resetQuota.setVisibility(View.GONE);
+        quotaPanel.setVisibility(quota.isChecked()?View.VISIBLE:View.GONE);
+        quota.setOnCheckedChangeListener((b,v)->quotaPanel.setVisibility(v?View.VISIBLE:View.GONE));
         LinearLayout taskCard=card(content);heading(taskCard,"Completion deadline","");
         CheckBox timedTask=check(taskCard,"Set a time limit",t.optBoolean("timedTask"));
         LinearLayout deadline=col();taskCard.addView(deadline);DurationEditor taskTime=new DurationEditor(deadline,t.optLong("taskMinMs",300000),t.optLong("taskMaxMs",300000));
@@ -454,16 +468,20 @@ public class MainActivity extends Activity {
         timedTask.setOnCheckedChangeListener((b,v)->deadlineVisibility.run());deadlineVisibility.run();
         action(content,old==null?"Start timer":"Save & restart",()->{
             if(val(name).isEmpty())throw new IllegalArgumentException("Enter a timer name");
-            Templates.validate(val(name));if(Templates.hasTracked(val(name)))throw new IllegalArgumentException("Use tracked ranges in task or consequence text, not the timer name");long[] times=interval.values();long lo=0,hi=0;
+            Templates.validate(val(name));if((Templates.hasTracked(val(name))||Templates.hasQuota(val(name))))throw new IllegalArgumentException("Use tracked ranges in task or consequence text, not the timer name");long[] times=interval.values();long lo=0,hi=0;
             int mode=selected(resultMode);String tasks=mode==2?routine.raw():"";
             if(mode==2){for(String line:Chance.lines(tasks))Templates.validate(line);}
             if(mode==1){lo=number(low,-1000000000,1000000000);hi=number(high,-1000000000,1000000000);if(lo>hi)throw new IllegalArgumentException("Minimum exceeds maximum");Templates.validate(val(label));}
             long[] taskTimes=timedTask.isChecked()?taskTime.values():new long[]{300000,300000};
             if(timedTask.isChecked()&&!consequences.raw().isEmpty())for(String line:Chance.lines(consequences.raw()))Templates.validate(line);
-            if(mode==1&&Templates.hasTracked(val(label)))throw new IllegalArgumentException("The random number already tracks the balance; use ordinary ranges in its label");
+            if(mode==1&&(Templates.hasTracked(val(label))||Templates.hasQuota(val(label))))throw new IllegalArgumentException("Use ordinary ranges in the number label");
             boolean tracked=Templates.hasTracked(tasks)||(timedTask.isChecked()&&Templates.hasTracked(consequences.raw()));
             if(tracked&&!limit.isChecked())throw new IllegalArgumentException("Enable Limit mode to use tracked ranges");
             if(limit.isChecked()&&mode!=1&&!tracked)throw new IllegalArgumentException("Choose a random number or add a tracked task or consequence range");
+            boolean quotaTracked=Templates.hasQuota(tasks)||(timedTask.isChecked()&&Templates.hasQuota(consequences.raw()));
+            if(quotaTracked&&!quota.isChecked())throw new IllegalArgumentException("Enable Total quota to use quota-marked ranges");
+            if(quota.isChecked()&&mode!=1&&!quotaTracked)throw new IllegalArgumentException("Choose a random number or add a quota-marked task or consequence range");
+            if(mode==1&&limit.isChecked()&&quota.isChecked())throw new IllegalArgumentException("Choose running balance or total quota for direct numbers, not both");
             if(!TimerStore.notifications(this)){requestNotifications();error("Enable notifications, then press Start again");return;}
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
@@ -480,7 +498,17 @@ public class MainActivity extends Activity {
             }else if(current!=null&&current.has("balance")){
                 for(String key:new String[]{"totalMin","totalMax","startBalance","balance"})TimerStore.put(item,key,current.optLong(key));
             }
-            scheduleEditor.save(item,times[1],timedTask.isChecked()?taskTimes[1]:0);TimerStore.setRunning(item,TimerStore.duration(item));
+            TimerStore.put(item,"quota",quota.isChecked());
+            if(quota.isChecked()){
+                long max=number(quotaMax,1,Quota.MAX),used=current!=null&&current.has("quotaUsed")&&!resetQuota.isChecked()?current.optLong("quotaUsed"):0;
+                if(used>max)throw new IllegalArgumentException("Used quota exceeds the new maximum. Reset used total or increase maximum.");
+                Quota.validate(max,used);
+                TimerStore.put(item,"quotaMax",max);TimerStore.put(item,"quotaUsed",used);TimerStore.put(item,"quotaRefill",quotaRefill.isChecked());TimerStore.put(item,"quotaPartial",quotaPartial.isChecked());
+            }else if(current!=null&&current.has("quotaUsed")){
+                TimerStore.put(item,"quotaMax",current.optLong("quotaMax"));TimerStore.put(item,"quotaUsed",current.optLong("quotaUsed"));TimerStore.put(item,"quotaRefill",current.optBoolean("quotaRefill"));TimerStore.put(item,"quotaPartial",current.optBoolean("quotaPartial",true));
+            }
+            scheduleEditor.save(item,times[1],timedTask.isChecked()?taskTimes[1]:0);
+            if(TimerStore.quotaExhausted(item))TimerStore.stopRunning(item);else TimerStore.setRunning(item,TimerStore.duration(item));
             if(current!=null){TimerStore.cancel(this,current);TimerStore.clearEvent(this,current);list.set(list.indexOf(current),item);}else list.add(item);
             TimerStore.save(this,list);TimerStore.schedule(this,item);show("Timers");
         });
@@ -499,6 +527,7 @@ public class MainActivity extends Activity {
         EditText lo=decimalField(c,"Minimum / change",saved("num.lo","1")),hi=decimalField(c,"Maximum / change",saved("num.hi","100"));
         Spinner places=choice(c,"Decimal places",new String[]{"0","1","2","3","4"},Integer.parseInt(saved("num.places","0")));
         CheckBox limit=check(c,"Limit running total",Boolean.parseBoolean(saved("num.limit","false")));
+        CheckBox quota=check(c,"Set an all-time maximum",Boolean.parseBoolean(saved("num.quota","false")));
         LinearLayout normal=col();c.addView(normal);EditText qty=num(normal,"How many?",saved("num.qty","1"));CheckBox unique=check(normal,"Only unique results",false);
         LinearLayout tracked=col();c.addView(tracked);
         tracked.addView(text("Each draw adds or removes from a saved balance. Use signed changes, e.g. -5 to 5. At either limit, a draw must move inward if possible.",14,MUTED,false));
@@ -510,12 +539,28 @@ public class MainActivity extends Activity {
             int p=places.getSelectedItemPosition();long a=scaled(val(lower),p),b=scaled(val(upper),p),first=scaled(val(initial),p);Balance.validateTotal(a,b,first);
             saveSettings.run();remember("num.balance.current",Chance.decimal(first,p));refreshBalance.run();
         });
-        Runnable visibility=()->{normal.setVisibility(limit.isChecked()?View.GONE:View.VISIBLE);tracked.setVisibility(limit.isChecked()?View.VISIBLE:View.GONE);};
-        limit.setOnCheckedChangeListener((v,checked)->{remember("num.limit",Boolean.toString(checked));visibility.run();});visibility.run();
+        LinearLayout quotaPanel=col();c.addView(quotaPanel);
+        quotaPanel.addView(text("Positive draws spend your supply. Enable returns to let negative draws replenish it.",14,MUTED,false));
+        EditText quotaMax=decimalField(quotaPanel,"Maximum total",saved("num.quota.max","100"));
+        CheckBox refill=check(quotaPanel,"Negative results return items to the quota",Boolean.parseBoolean(saved("num.quota.refill","false")));
+        CheckBox partial=check(quotaPanel,"Allow a smaller final draw",Boolean.parseBoolean(saved("num.quota.partial","true")));
+        TextView quotaLabel=text("",18,accent,true);quotaPanel.addView(quotaLabel);
+        Runnable refreshQuota=()->quotaLabel.setText("Used total: "+saved("num.quota.used","0")+" / "+saved("num.quota.max","100"));refreshQuota.run();
+        secondary(quotaPanel,"Reset used total",()->{int p=places.getSelectedItemPosition();Quota.validate(scaled(val(quotaMax),p),0);if(!prefs().edit().putString("tool.num.quota.max",val(quotaMax)).putString("tool.num.quota.used","0").commit())throw new IllegalStateException("Could not save quota");refreshQuota.run();});
+        refill.setOnCheckedChangeListener((v,checked)->remember("num.quota.refill",Boolean.toString(checked)));
+        partial.setOnCheckedChangeListener((v,checked)->remember("num.quota.partial",Boolean.toString(checked)));
+        Runnable visibility=()->{normal.setVisibility(limit.isChecked()||quota.isChecked()?View.GONE:View.VISIBLE);tracked.setVisibility(limit.isChecked()?View.VISIBLE:View.GONE);quotaPanel.setVisibility(quota.isChecked()?View.VISIBLE:View.GONE);};
+        limit.setOnCheckedChangeListener((v,checked)->{if(checked)quota.setChecked(false);remember("num.limit",Boolean.toString(checked));visibility.run();});
+        quota.setOnCheckedChangeListener((v,checked)->{if(checked)limit.setChecked(false);remember("num.quota",Boolean.toString(checked));visibility.run();});visibility.run();
         TextView result=resultBox(c);action(c,"Generate",()->{
             int p=places.getSelectedItemPosition();long x=scaled(val(lo),p),y=scaled(val(hi),p);
             String output;
-            if(limit.isChecked()){
+            if(quota.isChecked()){
+                long max=scaled(val(quotaMax),p),used=scaled(saved("num.quota.used","0"),p);Quota.validate(max,used);
+                Quota.Draw draw=Quota.next(max,used,x,y,refill.isChecked(),partial.isChecked());
+                if(!prefs().edit().putString("tool.num.quota.max",val(quotaMax)).putString("tool.num.quota.used",Chance.decimal(draw.used,p)).commit())throw new IllegalStateException("Could not save quota");refreshQuota.run();
+                output=Chance.decimal(draw.change,p)+"\nQuota: "+Chance.decimal(draw.used,p)+" / "+Chance.decimal(max,p)+" used • "+Chance.decimal(max-draw.used,p)+" left"+(draw.partial?"\nRemainder used":"")+(draw.blocked?"\nNo valid draw. Reset or change quota.":"");
+            }else if(limit.isChecked()){
                 long a=scaled(val(lower),p),b=scaled(val(upper),p),first=scaled(val(initial),p);Balance.validateTotal(a,b,first);
                 String savedBalance=saved("num.balance.current","");long current=savedBalance.isEmpty()?first:scaled(savedBalance,p);
                 if(current<a||current>b)throw new IllegalArgumentException("Saved balance is outside the new limits. Reset to starting balance.");
