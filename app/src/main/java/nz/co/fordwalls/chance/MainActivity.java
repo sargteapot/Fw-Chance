@@ -152,13 +152,90 @@ public class MainActivity extends Activity {
     }
     private String duration(long ms){long s=Math.max(0,ms/1000),d=s/86400,h=(s/3600)%24,m=(s/60)%60;return (d>0?d+"d ":"")+(h>0?h+"h ":"")+(m>0?m+"m ":"")+(s%60)+"s";}
     private String timerStatus(JSONObject t){
-        String state=t.optString("state");if("running".equals(state)){
-            return t.optBoolean("hidden")?"Running • Countdown hidden":"Next alert in "+duration(t.optLong("due")-System.currentTimeMillis());
+        String state=t.optString("state");long now=System.currentTimeMillis();
+        if(("running".equals(state)||"task".equals(state))&&!TimerStore.inHours(t,now)){
+            String paused="task".equals(state)?"Task paused":"Off hours";
+            return paused+" • Resumes "+nextOpening(t,now);
         }
-        if("task".equals(state))return "Task in progress • "+duration(t.optLong("due")-System.currentTimeMillis())+" left";
+        if("running".equals(state)){
+            return t.optBoolean("hidden")?"Running • Countdown hidden":"Next alert in "+duration(TimerStore.activeRemaining(t,now))+(t.optBoolean("activeHours")?" active time":"");
+        }
+        if("task".equals(state))return "Task in progress • "+duration(TimerStore.activeRemaining(t,now))+" left";
         if("waiting".equals(state))return "Awaiting acknowledgement • "+t.optString("result");
         if("paused".equals(state))return "Paused • "+duration(t.optLong("remaining"));
         return "Stopped";
+    }
+    private String clock(int minute){
+        java.time.LocalTime t=java.time.LocalTime.of(minute/60,minute%60);
+        return t.format(java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.is24HourFormat(this)?"HH:mm":"h:mm a",Locale.getDefault()));
+    }
+    private String nextOpening(JSONObject t,long now){
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(TimerStore.hours(t).nextActive(now)));
+    }
+    private String scheduleSummary(JSONObject t){
+        if(!t.optBoolean("activeHours"))return "Always active";
+        int from=t.optInt("activeFrom",360),to=t.optInt("activeTo",1080),mask=t.optInt("activeDays",127);
+        String[] names={"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};ArrayList<String> days=new ArrayList<>();
+        for(int i=0;i<7;i++)if((mask&(1<<i))!=0)days.add(names[i]);
+        String span=from==to?"All day":clock(from)+" – "+clock(to)+(from>to?" (overnight)":"");
+        return (mask==127?"Every day":mask==31?"Weekdays":mask==96?"Weekends":String.join(" ",days))+" • "+span;
+    }
+    private final class ScheduleEditor {
+        final CheckBox enabled;final int[] start={360},end={1080},mask={127};
+        final LinearLayout options;final Button[] dayButtons=new Button[7];final TextView summary;
+        ScheduleEditor(LinearLayout parent,JSONObject old){
+            enabled=check(parent,"Restrict active hours",old.optBoolean("activeHours"));
+            start[0]=old.optInt("activeFrom",360);end[0]=old.optInt("activeTo",1080);mask[0]=old.optInt("activeDays",127);
+            options=col();parent.addView(options);
+            LinearLayout timeRow=row();options.addView(timeRow);
+            LinearLayout first=col(),last=col();weight(timeRow,first);spaceHorizontal(timeRow);weight(timeRow,last);
+            first.addView(text("From",13,MUTED,true));last.addView(text("Until",13,MUTED,true));
+            timeButton(first,start);timeButton(last,end);
+            space(options,12);options.addView(text("Active days",15,TEXT,true));space(options,7);
+            String[] names={"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+            String[] full={"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"};
+            for(int i=0;i<7;i+=4){
+                LinearLayout r=row();options.addView(r);
+                for(int j=0;j<4;j++){
+                    int index=i+j;
+                    if(j>0)spaceHorizontal(r);
+                    if(index>=7){weight(r,new View(MainActivity.this));continue;}
+                    Button b=button(names[index],false,()->{mask[0]^=1<<index;refresh();});b.setContentDescription(full[index]);dayButtons[index]=b;weight(r,b);
+                }space(options,6);
+            }
+            LinearLayout presets=row();options.addView(presets);weight(presets,button("Every day",false,()->{mask[0]=127;refresh();}));spaceHorizontal(presets);weight(presets,button("Weekdays",false,()->{mask[0]=31;refresh();}));spaceHorizontal(presets);weight(presets,button("Weekends",false,()->{mask[0]=96;refresh();}));
+            summary=text("",14,MUTED,false);space(options,8);options.addView(summary);
+            options.addView(text("Countdowns pause outside these hours, including task time limits. An overnight window belongs to the day it starts. Matching times mean all day.",13,MUTED,false));
+            enabled.setOnCheckedChangeListener((b,v)->options.setVisibility(v?View.VISIBLE:View.GONE));
+            options.setVisibility(enabled.isChecked()?View.VISIBLE:View.GONE);refresh();
+        }
+        void timeButton(LinearLayout p,int[] minute){
+            final Button[] b={null};
+            b[0]=button(clock(minute[0]),false,()->new TimePickerDialog(MainActivity.this,(v,h,m)->{minute[0]=h*60+m;b[0].setText(clock(minute[0]));refresh();},minute[0]/60,minute[0]%60,android.text.format.DateFormat.is24HourFormat(MainActivity.this)).show());
+            b[0].setContentDescription("Choose time");p.addView(b[0]);
+        }
+        void refresh(){
+            for(int i=0;i<7;i++){
+                Button b=dayButtons[i];boolean active=(mask[0]&(1<<i))!=0;
+                b.setSelected(active);b.setTextColor(active?BG:TEXT);b.setBackground(ripple(active?accent:SECONDARY,12));
+            }
+            if(summary!=null){
+                if(mask[0]==0)summary.setText("Choose at least one active day");
+                else if(start[0]==end[0])summary.setText("All day on selected days");
+                else if(start[0]>end[0])summary.setText("Overnight • Ends the following morning");
+                else summary.setText("Only between "+clock(start[0])+" and "+clock(end[0]));
+            }
+        }
+        void save(JSONObject item,long maxReminder,long maxTask){
+            if(enabled.isChecked()){
+                long now=System.currentTimeMillis();
+                ActiveHours hours=new ActiveHours(true,start[0],end[0],mask[0],java.time.ZoneId.systemDefault());
+                // Prevent pathological schedules (for example one minute a week with a 30-day timer).
+                if(hours.advance(now,Math.max(maxReminder,maxTask))-now>365L*86400000L)
+                    throw new IllegalArgumentException("This schedule would take over one year. Choose a wider active window or shorter interval.");
+            }
+            TimerStore.put(item,"activeHours",enabled.isChecked());TimerStore.put(item,"activeFrom",start[0]);TimerStore.put(item,"activeTo",end[0]);TimerStore.put(item,"activeDays",mask[0]==0?127:mask[0]);
+        }
     }
     private void permissionCard(){
         if(TimerStore.exact(this)&&TimerStore.notifications(this))return;
@@ -180,6 +257,7 @@ public class MainActivity extends Activity {
             String id=t.optString("id"),state=t.optString("state");LinearLayout c=card(content);
             c.addView(text(t.optString("name"),20,TEXT,true));space(c,4);TextView status=text(timerStatus(t),15,accent,true);c.addView(status);statusViews.put(id,status);
             c.addView(text(duration(t.optLong("minMs"))+" – "+duration(t.optLong("maxMs"))+(t.optBoolean("repeat",true)?" • Repeats":" • One-shot"),13,MUTED,false));
+            if(t.optBoolean("activeHours")){space(c,4);c.addView(text(scheduleSummary(t),13,MUTED,false));}
             if(!t.optString("result").isEmpty()){space(c,5);c.addView(text("Last: "+t.optString("result"),15,TEXT,false));}
             LinearLayout r=row();space(c,9);c.addView(r);
             if("task".equals(state)){
@@ -307,6 +385,8 @@ public class MainActivity extends Activity {
         LinearLayout c=card(content);heading(c,"When to alert","");EditText name=str(c,"Timer name",t.optString("name","Random reminder"));
         DurationEditor interval=new DurationEditor(c,t.optLong("minMs",600000),t.optLong("maxMs",1200000));
         CheckBox repeat=check(c,"Repeat automatically",t.optBoolean("repeat",true));
+        LinearLayout availability=card(content);heading(availability,"Active hours","");
+        ScheduleEditor scheduleEditor=new ScheduleEditor(availability,t);
         LinearLayout q=card(content);heading(q,"What to do","");
         String routineText=t.optString("routine");ArrayList<String> migrated=new ArrayList<>();for(String s:routineText.split("\\r?\\n"))if(!s.trim().isEmpty())migrated.add(Templates.legacyRoutine(s.trim()));
         RadioGroup resultMode=options(q,new String[]{"Reminder only","Random number","Choose a random task"},!routineText.trim().isEmpty()?2:t.optBoolean("number",false)?1:0);
@@ -337,7 +417,8 @@ public class MainActivity extends Activity {
             if(!TimerStore.notifications(this)){requestNotifications();error("Enable notifications, then press Start again");return;}
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
-            TimerStore.put(item,"id",id);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());TimerStore.setRunning(item,TimerStore.duration(item));
+            TimerStore.put(item,"id",id);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
+            scheduleEditor.save(item,times[1],timedTask.isChecked()?taskTimes[1]:0);TimerStore.setRunning(item,TimerStore.duration(item));
             JSONObject current=TimerStore.find(list,id);if(current!=null){TimerStore.cancel(this,current);TimerStore.clearEvent(this,current);list.set(list.indexOf(current),item);}else list.add(item);
             TimerStore.save(this,list);TimerStore.schedule(this,item);show("Timers");
         });

@@ -14,3 +14,5 @@ Build with Gradle 8.9: `gradle :app:testDebugUnitTest :app:lintDebug :app:assemb
 Task and consequence text supports parenthesized inclusive integer ranges; e.g. `Read (5-10) pages for (2-5) minutes`. Each placeholder is drawn independently when the task or consequence is issued. Add, edit, remove, bulk edit or preview entries, and insert a range without needing to type the syntax. Dice offers presets, custom sides, a count stepper and graphical dice.
 
 Signed numeric inputs include a dedicated ± button for each bound. Example: `(-5-4) candies next round` draws a whole number from negative five to positive four, inclusive. Both-negative ranges such as `(-10--5)` work too. Duration, count and weight fields remain non-negative.
+
+Each timer can restrict running to local active hours and selected days of the week. Both reminder and task-deadline countdowns count only active time; off-hours are skipped with no catch-up backlog. An overnight window belongs to its starting day; matching start and end means all day on the selected days. Any existing timer is unrestricted until this option is enabled.

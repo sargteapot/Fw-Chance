@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import org.json.*;
 import java.util.*;
+import java.time.ZoneId;
 
 final class TimerStore {
     static final String FIRE="nz.co.fordwalls.chance.FIRE", ACTION="nz.co.fordwalls.chance.ACTION";
@@ -36,23 +37,42 @@ final class TimerStore {
         return PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
     static void cancel(Context c,JSONObject t){c.getSystemService(AlarmManager.class).cancel(pending(c,t));}
+    static ActiveHours hours(JSONObject t,ZoneId zone){
+        return new ActiveHours(t.optBoolean("activeHours"),t.optInt("activeFrom",360),t.optInt("activeTo",1080),t.optInt("activeDays",127),zone);
+    }
+    static ActiveHours hours(JSONObject t){return hours(t,ZoneId.systemDefault());}
+    static long activeRemaining(JSONObject t,long now){return hours(t).remaining(now,t.optLong("due"));}
+    static boolean inHours(JSONObject t,long now){return hours(t).isActive(now);}
+    static void setDue(JSONObject t,long now,long delay){
+        put(t,"due",hours(t).advance(now,Math.max(1000,delay)));
+        put(t,"dueZone",ZoneId.systemDefault().getId());
+        put(t,"generation",UUID.randomUUID().toString());
+    }
+    static boolean rebaseZone(JSONObject t,long now){
+        if(!t.optBoolean("activeHours")||!("running".equals(t.optString("state"))||"task".equals(t.optString("state"))))return false;
+        ZoneId zone=ZoneId.systemDefault();String old=t.optString("dueZone",zone.getId());if(old.equals(zone.getId()))return false;
+        long remaining=hours(t,ZoneId.of(old)).remaining(now,t.optLong("due"));
+        put(t,"due",hours(t).advance(now,remaining));put(t,"dueZone",zone.getId());put(t,"generation",UUID.randomUUID().toString());return true;
+    }
     static void schedule(Context c,JSONObject t){
         if(!"running".equals(t.optString("state"))&&!"task".equals(t.optString("state")))return;
         AlarmManager m=c.getSystemService(AlarmManager.class);PendingIntent p=pending(c,t);
-        long due=Math.max(System.currentTimeMillis()+1000,t.optLong("due"));
+        long due=hours(t).nextActive(Math.max(System.currentTimeMillis()+1000,t.optLong("due")));
         try{if(exact(c)){m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);return;}}catch(SecurityException ignored){}
         m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);
     }
     static long duration(JSONObject t){return Chance.integer(t.optLong("minMs")/1000,t.optLong("maxMs")/1000)*1000;}
     static void setRunning(JSONObject t,long delay){
-        put(t,"state","running");put(t,"due",System.currentTimeMillis()+Math.max(1000,delay));
-        put(t,"generation",UUID.randomUUID().toString());
+        put(t,"state","running");setDue(t,System.currentTimeMillis(),delay);
     }
     static void clearEvent(Context c,JSONObject t){
         put(t,"event",""); c.getSystemService(NotificationManager.class).cancel(t.optString("id"),1);
     }
     static void restore(Context c,boolean boot){
-        for(JSONObject t:timers(c)){
+        ArrayList<JSONObject> list=timers(c);boolean changed=false;long now=System.currentTimeMillis();
+        for(JSONObject t:list)if(rebaseZone(t,now))changed=true;
+        if(changed)save(c,list);
+        for(JSONObject t:list){
             schedule(c,t);
             if(boot && ("waiting".equals(t.optString("state"))||"task".equals(t.optString("state")))&&!t.optString("event").isEmpty())notifyAlert(c,t);
         }
@@ -84,12 +104,12 @@ final class TimerStore {
     }
     static void notifyAlert(Context c,JSONObject t){
         createChannels(c);
-        if(!notifications(c))return;
+        if(!notifications(c)||!inHours(t,System.currentTimeMillis()))return;
         Intent open=new Intent(c,MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP)
           .setData(Uri.parse("chance://timer/"+t.optString("id")));
         PendingIntent go=PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         boolean task="task".equals(t.optString("state"));
-        String body=t.optString("result")+(task?" • Complete by "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))):"");
+        String body=t.optString("result")+(task?" • Complete by "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))):"");
         Notification.Builder b=new Notification.Builder(c,t.optBoolean("silent")||t.optBoolean("muted")?QUIET:LOUD)
           .setSmallIcon(R.drawable.ic_alarm).setContentTitle(t.optString("name"))
           .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
@@ -127,15 +147,22 @@ final class TimerStore {
         if(t==null||generation==null||!generation.equals(t.optString("generation")))return;
         String state=t.optString("state");
         if(!"running".equals(state)&&!"task".equals(state))return;
-        if(t.optLong("due")>System.currentTimeMillis()+1000){schedule(c,t);return;}
+        long now=System.currentTimeMillis();
+        if(rebaseZone(t,now)){save(c,list);schedule(c,t);return;}
+        if(!inHours(t,now)){
+            // Android can deliver a delayed alarm after the active window closes.
+            // Defer one event only; never replay a backlog or issue off-hours alerts.
+            if(t.optLong("due")<=now){put(t,"due",hours(t).nextActive(now));put(t,"generation",UUID.randomUUID().toString());save(c,list);}
+            schedule(c,t);return;
+        }
+        if(t.optLong("due")>now){schedule(c,t);return;}
         if("task".equals(state)){finishTask(c,list,t,false);return;}
         String value=t.optBoolean("snoozed")?t.optString("result"):generate(t);
         put(t,"snoozed",false);put(t,"result",value);put(t,"event",UUID.randomUUID().toString());
         put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",false);
         if(t.optBoolean("timedTask")){
             long seconds=Chance.integer(t.optLong("taskMinMs")/1000,t.optLong("taskMaxMs")/1000);
-            put(t,"state","task");put(t,"due",System.currentTimeMillis()+seconds*1000);
-            put(t,"generation",UUID.randomUUID().toString());
+            put(t,"state","task");setDue(t,System.currentTimeMillis(),seconds*1000);
         }else if(t.optBoolean("wait")){put(t,"state","waiting");put(t,"due",0);}
         else if(t.optBoolean("repeat",true))setRunning(t,duration(t));
         else {put(t,"state","stopped");put(t,"due",0);}
@@ -159,7 +186,7 @@ final class TimerStore {
             case "snooze":
                 cancel(c,t);put(t,"snoozed",true);setRunning(t,300000);clearEvent(c,t);break;
             case "pause":
-                cancel(c,t);put(t,"remaining","running".equals(state)?Math.max(1000,t.optLong("due")-System.currentTimeMillis()):duration(t));
+                cancel(c,t);put(t,"remaining","running".equals(state)?Math.max(1000,activeRemaining(t,System.currentTimeMillis())):duration(t));
                 put(t,"state","paused");clearEvent(c,t);break;
             case "resume":
                 if(!"paused".equals(state)&&!"stopped".equals(state))return;
