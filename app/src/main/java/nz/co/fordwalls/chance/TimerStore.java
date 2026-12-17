@@ -1,0 +1,172 @@
+package nz.co.fordwalls.chance;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.Build;
+import org.json.*;
+import java.util.*;
+
+final class TimerStore {
+    static final String FIRE="nz.co.fordwalls.chance.FIRE", ACTION="nz.co.fordwalls.chance.ACTION";
+    static final String LOUD="chance_alerts", QUIET="chance_silent";
+    static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("chance",Context.MODE_PRIVATE);}
+    static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(JSONException e){throw new IllegalStateException(e);}}
+    static JSONArray array(String s){try{return new JSONArray(s);}catch(JSONException e){return new JSONArray();}}
+    static ArrayList<JSONObject> timers(Context c){
+        JSONArray a=array(prefs(c).getString("timers","[]"));ArrayList<JSONObject> out=new ArrayList<>();
+        for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null)out.add(o);}return out;
+    }
+    static void save(Context c,List<JSONObject> list){
+        JSONArray a=new JSONArray();for(JSONObject o:list)a.put(o);
+        if(!prefs(c).edit().putString("timers",a.toString()).commit())throw new IllegalStateException("Timer could not be saved");
+    }
+    static JSONObject find(List<JSONObject> list,String id){for(JSONObject o:list)if(o.optString("id").equals(id))return o;return null;}
+    static void history(Context c,String tool,String value){
+        JSONArray a=array(prefs(c).getString("history","[]")), b=new JSONArray();
+        JSONObject o=new JSONObject();put(o,"time",System.currentTimeMillis());put(o,"tool",tool);put(o,"result",value);b.put(o);
+        for(int i=0;i<Math.min(199,a.length());i++)b.put(a.optJSONObject(i));
+        prefs(c).edit().putString("history",b.toString()).commit();
+    }
+    static boolean exact(Context c){return Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();}
+    static boolean notifications(Context c){return c.getSystemService(NotificationManager.class).areNotificationsEnabled();}
+    static PendingIntent pending(Context c,JSONObject t){
+        Intent i=new Intent(c,AlarmReceiver.class).setAction(FIRE).setData(Uri.parse("chance://alarm/"+t.optString("id")));
+        i.putExtra("id",t.optString("id")).putExtra("generation",t.optString("generation"));
+        return PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+    }
+    static void cancel(Context c,JSONObject t){c.getSystemService(AlarmManager.class).cancel(pending(c,t));}
+    static void schedule(Context c,JSONObject t){
+        if(!"running".equals(t.optString("state"))&&!"task".equals(t.optString("state")))return;
+        AlarmManager m=c.getSystemService(AlarmManager.class);PendingIntent p=pending(c,t);
+        long due=Math.max(System.currentTimeMillis()+1000,t.optLong("due"));
+        try{if(exact(c)){m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);return;}}catch(SecurityException ignored){}
+        m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);
+    }
+    static long duration(JSONObject t){return Chance.integer(t.optLong("minMs")/1000,t.optLong("maxMs")/1000)*1000;}
+    static void setRunning(JSONObject t,long delay){
+        put(t,"state","running");put(t,"due",System.currentTimeMillis()+Math.max(1000,delay));
+        put(t,"generation",UUID.randomUUID().toString());
+    }
+    static void clearEvent(Context c,JSONObject t){
+        put(t,"event",""); c.getSystemService(NotificationManager.class).cancel(t.optString("id"),1);
+    }
+    static void restore(Context c,boolean boot){
+        for(JSONObject t:timers(c)){
+            schedule(c,t);
+            if(boot && ("waiting".equals(t.optString("state"))||"task".equals(t.optString("state")))&&!t.optString("event").isEmpty())notifyAlert(c,t);
+        }
+    }
+    static void createChannels(Context c){
+        NotificationManager n=c.getSystemService(NotificationManager.class);
+        NotificationChannel a=new NotificationChannel(LOUD,"Random timer alerts",NotificationManager.IMPORTANCE_HIGH);
+        a.enableVibration(true);n.createNotificationChannel(a);
+        NotificationChannel b=new NotificationChannel(QUIET,"Silent timer alerts",NotificationManager.IMPORTANCE_DEFAULT);
+        b.setSound(null,null);b.enableVibration(false);n.createNotificationChannel(b);
+    }
+    static String generate(JSONObject t){
+        String routine=t.optString("routine");
+        if(!routine.trim().isEmpty()){
+            List<String> items=Chance.lines(routine);String selected=items.get((int)Chance.integer(0,items.size()-1));
+            String[] p=selected.split("\\|",-1);
+            if(p.length==3)return Chance.integer(Long.parseLong(p[1].trim()),Long.parseLong(p[2].trim()))+" "+p[0].trim();
+            return selected;
+        }
+        if(t.optBoolean("number"))return Chance.integer(t.optLong("low"),t.optLong("high"))+" "+t.optString("label");
+        return t.optString("name");
+    }
+    static PendingIntent action(Context c,JSONObject t,String action){
+        Intent i=new Intent(c,AlarmReceiver.class).setAction(ACTION)
+          .setData(Uri.parse("chance://action/"+t.optString("id")+"/"+t.optString("event")+"/"+action))
+          .putExtra("id",t.optString("id")).putExtra("event",t.optString("event")).putExtra("command",action);
+        return PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+    }
+    static void notifyAlert(Context c,JSONObject t){
+        createChannels(c);
+        if(!notifications(c))return;
+        Intent open=new Intent(c,MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          .setData(Uri.parse("chance://timer/"+t.optString("id")));
+        PendingIntent go=PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        boolean task="task".equals(t.optString("state"));
+        String body=t.optString("result")+(task?" • Complete by "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))):"");
+        Notification.Builder b=new Notification.Builder(c,t.optBoolean("silent")||t.optBoolean("muted")?QUIET:LOUD)
+          .setSmallIcon(R.drawable.ic_alarm).setContentTitle(t.optString("name"))
+          .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
+          .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
+          .setContentIntent(go).setAutoCancel(!task&&!t.optBoolean("wait"));
+        if(task){
+            b.setOngoing(true).addAction(new Notification.Action.Builder(null,"Silence",action(c,t,"silence")).build())
+                .addAction(new Notification.Action.Builder(null,"Task completed",action(c,t,"done")).build());
+        }else if(!t.optBoolean("failureNotice")&&!t.optBoolean("successNotice")){
+            b.addAction(new Notification.Action.Builder(null,"Done",action(c,t,"done")).build())
+             .addAction(new Notification.Action.Builder(null,"Snooze 5m",action(c,t,"snooze")).build())
+             .addAction(new Notification.Action.Builder(null,"Pause",action(c,t,"pause")).build());
+        }
+        try{c.getSystemService(NotificationManager.class).notify(t.optString("id"),1,b.build());}catch(SecurityException ignored){}
+    }
+    static void finishTask(Context c,ArrayList<JSONObject> list,JSONObject t,boolean success){
+        cancel(c,t);
+        String task=t.optString("result");String result=success?"Task completed: "+task:"Task failed: "+task;
+        if(!success && !t.optString("consequences").trim().isEmpty()){
+            List<String> choices=Chance.lines(t.optString("consequences"));
+            result+="\nConsequence: "+choices.get((int)Chance.integer(0,choices.size()-1));
+        }
+        put(t,"lastOutcome",result);put(t,"result",result);put(t,"event",UUID.randomUUID().toString());
+        put(t,"failureNotice",!success);put(t,"successNotice",success);put(t,"muted",success);
+        if(t.optBoolean("repeat",true))setRunning(t,duration(t));
+        else {put(t,"state","stopped");put(t,"due",0);}
+        save(c,list);schedule(c,t);history(c,t.optString("name"),result);
+        c.getSystemService(NotificationManager.class).cancel(t.optString("id"),1);
+        notifyAlert(c,t);
+    }
+    static void fire(Context c,String id,String generation){
+        ArrayList<JSONObject> list=timers(c);JSONObject t=find(list,id);
+        if(t==null||generation==null||!generation.equals(t.optString("generation")))return;
+        String state=t.optString("state");
+        if(!"running".equals(state)&&!"task".equals(state))return;
+        if(t.optLong("due")>System.currentTimeMillis()+1000){schedule(c,t);return;}
+        if("task".equals(state)){finishTask(c,list,t,false);return;}
+        String value=t.optBoolean("snoozed")?t.optString("result"):generate(t);
+        put(t,"snoozed",false);put(t,"result",value);put(t,"event",UUID.randomUUID().toString());
+        put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",false);
+        if(t.optBoolean("timedTask")){
+            long seconds=Chance.integer(t.optLong("taskMinMs")/1000,t.optLong("taskMaxMs")/1000);
+            put(t,"state","task");put(t,"due",System.currentTimeMillis()+seconds*1000);
+            put(t,"generation",UUID.randomUUID().toString());
+        }else if(t.optBoolean("wait")){put(t,"state","waiting");put(t,"due",0);}
+        else if(t.optBoolean("repeat",true))setRunning(t,duration(t));
+        else {put(t,"state","stopped");put(t,"due",0);}
+        save(c,list);schedule(c,t);history(c,t.optString("name"),value);notifyAlert(c,t);
+    }
+    static void command(Context c,String id,String event,String command){
+        ArrayList<JSONObject> list=timers(c);JSONObject t=find(list,id);
+        if(t==null || (event!=null && (!event.equals(t.optString("event"))||event.isEmpty())))return;
+        String state=t.optString("state");
+        if("task".equals(state) && ("done".equals(command)||"silence".equals(command)||"fail".equals(command))){
+            if(System.currentTimeMillis()>=t.optLong("due")||"fail".equals(command)){finishTask(c,list,t,false);return;}
+            if("done".equals(command)){finishTask(c,list,t,true);return;}
+            put(t,"muted",true);save(c,list);
+            c.getSystemService(NotificationManager.class).cancel(id,1);notifyAlert(c,t);return;
+        }
+        if("task".equals(state)&&("pause".equals(command)||"snooze".equals(command)||"skip".equals(command)))return;
+        switch(command){
+            case "done": case "skip":
+                if("waiting".equals(state)){if(t.optBoolean("repeat",true))setRunning(t,duration(t));else put(t,"state","stopped");}
+                clearEvent(c,t);break;
+            case "snooze":
+                cancel(c,t);put(t,"snoozed",true);setRunning(t,300000);clearEvent(c,t);break;
+            case "pause":
+                cancel(c,t);put(t,"remaining","running".equals(state)?Math.max(1000,t.optLong("due")-System.currentTimeMillis()):duration(t));
+                put(t,"state","paused");clearEvent(c,t);break;
+            case "resume":
+                if(!"paused".equals(state)&&!"stopped".equals(state))return;
+                setRunning(t,"paused".equals(state)?t.optLong("remaining",1000):duration(t));break;
+            case "stop":
+                cancel(c,t);put(t,"state","stopped");put(t,"snoozed",false);clearEvent(c,t);break;
+            case "delete":
+                cancel(c,t);clearEvent(c,t);list.remove(t);break;
+            default:return;
+        }
+        save(c,list);if(!"delete".equals(command))schedule(c,t);
+    }
+}

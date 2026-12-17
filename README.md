@@ -1,2 +1,12 @@
-# Fw-Chance
-Random number generator
+# FW Chance
+
+Leave it to chance. An offline native Android randomness toolbox with persistent random alarms, optional task deadlines, and user-defined consequences.
+
+- Random timers with separate minimum and maximum units, saved independently; repeated or one-shot, optional quantities or random routines, countdown visibility, snooze, pause and acknowledgement.
+- Optional timed tasks: choose fixed or random completion windows, silence the notification without completing the task, mark completion, automatically record timeout and randomly choose an optional user-entered consequence. Repetition begins after completion or failure.
+- Number generator, dice, weighted wheel, item picker, coin, list shuffle, team generator, palettes, and playing-card draws. Saved named lists, recent history, blue/red accents and optional haptics.
+- Local storage only, no network access or accounts.
+
+Android 26+, SDK 35, Java 17. Android exact-alarm and notification permission may be required. Swiping recent apps does not cancel system alarms; device force-stop, restrictions, notification settings or power management may prevent or delay delivery. Boot recovery starts after Android delivers BOOT_COMPLETED (typically after unlock).
+
+Build with Gradle 8.9: `gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`. Do not install or distribute a debug APK as the permanent identity. Use the owner-controlled permanent signing setup and candidate workflow in this repository, then verify the certificate and device behavior before public promotion.
