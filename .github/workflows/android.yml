@@ -46,17 +46,17 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/chance.p12"
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chance.p12" --ks-type PKCS12 --ks-key-alias chance --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out FW-Chance-3.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --verbose --print-certs FW-Chance-3.apk | tee signer.txt
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chance.p12" --ks-type PKCS12 --ks-key-alias chance --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out FW-Chance-4.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose --print-certs FW-Chance-4.apk | tee signer.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signer.txt)"
           test "$actual" = "$EXPECTED"
-          "$BT/aapt2" dump badging FW-Chance-3.apk | tee badging.txt
-          grep -F "package: name='nz.co.fordwalls.chance' versionCode='3' versionName='0.1.2-alpha'" badging.txt
+          "$BT/aapt2" dump badging FW-Chance-4.apk | tee badging.txt
+          grep -F "package: name='nz.co.fordwalls.chance' versionCode='4' versionName='0.1.3-alpha'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then echo 'Debuggable APK rejected'; exit 1; fi
-          sha256sum FW-Chance-3.apk
+          sha256sum FW-Chance-4.apk
       - name: Candidate artifact
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[signed candidate]'))
         uses: actions/upload-artifact@v4
         with:
           name: FW-Chance-signed-candidate
-          path: FW-Chance-3.apk
+          path: FW-Chance-4.apk

@@ -29,4 +29,16 @@ public class TemplatesTest {
     @Test public void easySignTogglePreservesDigits(){
         assertEquals("-5",Chance.toggleSign("5"));assertEquals("5",Chance.toggleSign("-5"));assertEquals("-4.50",Chance.toggleSign("+4.50"));assertEquals("4.50",Chance.toggleSign("-4.50"));assertEquals("-",Chance.toggleSign(""));assertEquals("",Chance.toggleSign("-"));assertEquals("-0",Chance.toggleSign("0"));
     }
+    @Test public void trackedAndOrdinaryRangesAreIndependent(){
+        Templates.TrackedResult r=Templates.expandTracked("Add (balance:5-5), wait (3-3), remove (balance:-2--2)",0,10,0,new Random(8));
+        assertEquals("Add +5, wait 3, remove -2",r.text);assertEquals(3,r.total);assertEquals(2,r.draws);assertFalse(r.blocked);
+        assertTrue(Templates.hasTracked("(balance:-5-4)"));assertFalse(Templates.hasTracked("(-5-4)"));
+    }
+    @Test public void sequentialRangesNeverLeaveLimit(){
+        Templates.TrackedResult r=Templates.expandTracked("(balance:5-5) (balance:5-5) (balance:5-5) (balance:-3--3)",0,10,0,new Random(1));
+        assertEquals("+5 +5 0 -3",r.text);assertEquals(7,r.total);assertEquals(4,r.draws);assertTrue(r.blocked);
+    }
+    @Test public void independentRangesNeverAlterTotal(){
+        Templates.TrackedResult r=Templates.expandTracked("Wait (5-5)",0,10,3,new Random(8));assertEquals("Wait 5",r.text);assertEquals(3,r.total);assertEquals(0,r.draws);
+    }
 }

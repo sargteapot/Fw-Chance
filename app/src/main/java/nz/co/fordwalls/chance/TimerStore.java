@@ -84,14 +84,32 @@ final class TimerStore {
         NotificationChannel b=new NotificationChannel(QUIET,"Silent timer alerts",NotificationManager.IMPORTANCE_DEFAULT);
         b.setSound(null,null);b.enableVibration(false);n.createNotificationChannel(b);
     }
+    static String balanceSummary(JSONObject t){
+        return "Balance: "+t.optLong("balance")+" ("+t.optLong("totalMin")+" to "+t.optLong("totalMax")+")";
+    }
+    static String expandLimited(JSONObject t,String value){
+        if(!t.optBoolean("limit")||!Templates.hasTracked(value))return Templates.safeExpand(value);
+        try{
+            Templates.TrackedResult r=Templates.expandTracked(value,t.optLong("totalMin"),t.optLong("totalMax"),t.optLong("balance"),Chance.RNG);
+            put(t,"balance",r.total);
+            return r.text+"\n"+balanceSummary(t)+(r.blocked?" • No valid change for a tracked range":"");
+        }catch(IllegalArgumentException e){return "Tracked range could not be drawn; balance unchanged";}
+    }
     static String generate(JSONObject t){
         String routine=t.optString("routine");
         if(!routine.trim().isEmpty()){
             try {
                 List<String> items=Chance.lines(routine);
                 String selected=items.get((int)Chance.integer(0,items.size()-1));
-                return Templates.safeExpand(Templates.legacyRoutine(selected));
+                return expandLimited(t,Templates.legacyRoutine(selected));
             }catch(IllegalArgumentException ignored){return Templates.safeExpand(t.optString("name"));}
+        }
+        if(t.optBoolean("number")&&t.optBoolean("limit")){
+            try{
+                Balance.Draw d=Balance.next(t.optLong("totalMin"),t.optLong("totalMax"),t.optLong("balance"),t.optLong("low"),t.optLong("high"));
+                put(t,"balance",d.total);
+                return (Balance.signed(d.change,0)+" "+Templates.safeExpand(t.optString("label"))).trim()+"\n"+balanceSummary(t)+(d.blocked?" • No valid change in this range":"");
+            }catch(IllegalArgumentException e){return "Invalid balance settings; balance unchanged";}
         }
         if(t.optBoolean("number"))return (Chance.integer(t.optLong("low"),t.optLong("high"))+" "+Templates.safeExpand(t.optString("label"))).trim();
         return Templates.safeExpand(t.optString("name"));
@@ -131,7 +149,7 @@ final class TimerStore {
         if(!success && !t.optString("consequences").trim().isEmpty()){
             try {
                 List<String> choices=Chance.lines(t.optString("consequences"));
-                result+="\nConsequence: "+Templates.safeExpand(choices.get((int)Chance.integer(0,choices.size()-1)));
+                result+="\nConsequence: "+expandLimited(t,choices.get((int)Chance.integer(0,choices.size()-1)));
             }catch(IllegalArgumentException ignored){ /* Invalid legacy data must not prevent timeout. */ }
         }
         put(t,"lastOutcome",result);put(t,"result",result);put(t,"event",UUID.randomUUID().toString());
