@@ -284,10 +284,10 @@ final class TimerStore {
         if("task".equals(state)){finishTask(c,list,t,false);return;}
         if(!t.optBoolean("snoozed")&&quotaExhausted(t)){stopRunning(t);save(c,list);return;}
         if(t.optBoolean("wheelMode")&&!t.optBoolean("snoozed")){
-            WheelStore.Choice w=WheelModel.choose(WheelStore.eligible(WheelStore.read(c),t.optJSONArray("wheels")),Chance.RNG);
+            JSONArray records=WheelStore.read(c);WheelStore.Choice w=WheelStore.chooseAlarm(records,t.optJSONArray("wheels"),Chance.RNG);
             if(w==null){
                 AlarmSoundService.stop(c,id);
-                put(t,"result","No eligible saved wheel — round skipped");put(t,"event",UUID.randomUUID().toString());put(t,"successNotice",true);put(t,"failureNotice",false);put(t,"muted",true);
+                put(t,"result","No eligible selected wheel — round skipped. Check wheel stock or select Random Add / Remove for a linked collection.");put(t,"event",UUID.randomUUID().toString());put(t,"successNotice",true);put(t,"failureNotice",false);put(t,"muted",true);
                 repeatOrStop(t);save(c,list);schedule(c,t);history(c,t.optString("name"),t.optString("result"));notifyAlert(c,t);return;
             }
             int count=WheelModel.roundCount(t.optInt("spinMin",1),t.optInt("spinMax",1),w.availableSpins(),t.optBoolean("quota")?t.optLong("quotaMax")-t.optLong("quotaUsed"):WheelModel.MAX,!t.optBoolean("quota")||t.optBoolean("quotaPartial",true),Chance.RNG);

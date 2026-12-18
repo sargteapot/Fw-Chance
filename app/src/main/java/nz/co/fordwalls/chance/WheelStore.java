@@ -34,9 +34,33 @@ final class WheelStore {
             out.add(new Choice(r,true));if(r.optBoolean("collection"))out.add(new Choice(r,false));}return out;
     }
     static Choice choice(JSONArray records,String id){for(Choice w:choices(records))if(w.id.equals(id))return w;return null;}
-    static List<Choice> eligible(JSONArray records,JSONArray configured){
-        Set<String> ids=new HashSet<>();if(configured!=null)for(int i=0;i<configured.length();i++)ids.add(configured.optString(i));
-        List<Choice> out=new ArrayList<>();for(Choice w:choices(records))if(ids.contains(w.id)&&w.options().ready())out.add(w);return out;
+    static Set<String> selectedIds(JSONArray configured){
+        Set<String> ids=new HashSet<>();if(configured!=null)for(int i=0;i<configured.length();i++)ids.add(configured.optString(i));return ids;
+    }
+    static Choice ready(Choice w){return w.options().ready()?w:null;}
+    static List<List<Choice>> alarmGroups(JSONArray records,JSONArray configured){
+        Set<String> ids=selectedIds(configured);List<List<Choice>> groups=new ArrayList<>();
+        for(int i=0;i<records.length();i++){JSONObject r=records.optJSONObject(i);if(r==null)continue;String id=r.optString("id");
+            if(r.optBoolean("collection")){
+                int mode=WheelAlarmChoice.mode(id,ids);if(mode==WheelAlarmChoice.OFF)continue;
+                List<Choice> directions=WheelAlarmChoice.eligibleDirections(mode,ready(new Choice(r,true)),ready(new Choice(r,false)));
+                if(!directions.isEmpty())groups.add(directions);
+            }else if(ids.contains(id)){
+                Choice w=ready(new Choice(r,true));if(w!=null)groups.add(Collections.singletonList(w));
+            }
+        }return groups;
+    }
+    static Choice chooseAlarm(JSONArray records,JSONArray configured,Random rng){return WheelAlarmChoice.choose(alarmGroups(records,configured),rng);}
+    static List<String> selectionLabels(JSONArray records,JSONArray configured){
+        Set<String> ids=selectedIds(configured);List<String> labels=new ArrayList<>();
+        for(int i=0;i<records.length();i++){JSONObject r=records.optJSONObject(i);if(r==null)continue;String id=r.optString("id");
+            if(r.optBoolean("collection")){int mode=WheelAlarmChoice.mode(id,ids);if(mode!=WheelAlarmChoice.OFF)labels.add(r.optString("name")+" — "+WheelAlarmChoice.label(mode));}
+            else if(ids.contains(id))labels.add(r.optString("name"));
+        }return labels;
+    }
+    static String selectionSummary(JSONArray records,JSONArray configured){
+        List<String> labels=selectionLabels(records,configured);if(labels.isEmpty())return "No saved wheels selected";
+        return String.join("; ",labels.subList(0,Math.min(labels.size(),3)))+(labels.size()>3?" • +"+(labels.size()-3)+" more":"");
     }
     static ArrayList<WheelModel.Item> items(JSONObject r){
         ArrayList<WheelModel.Item> out=new ArrayList<>();JSONArray a=r.optJSONArray("items");if(a==null)return out;

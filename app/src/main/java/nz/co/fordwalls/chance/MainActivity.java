@@ -280,6 +280,7 @@ public class MainActivity extends Activity {
             String id=t.optString("id"),state=t.optString("state");LinearLayout c=card(content);
             c.addView(text(t.optString("name"),20,TEXT,true));space(c,4);TextView status=text(timerStatus(t),15,accent,true);c.addView(status);statusViews.put(id,status);
             c.addView(text(duration(t.optLong("minMs"))+" – "+duration(t.optLong("maxMs"))+(t.optBoolean("repeat",true)?" • Repeats":" • One-shot"),13,MUTED,false));
+            if(t.optBoolean("wheelMode")){space(c,4);c.addView(text("Wheels: "+WheelStore.selectionSummary(WheelStore.read(this),t.optJSONArray("wheels")),14,MUTED,false));}
             if(t.optBoolean("activeHours")){space(c,4);c.addView(text(scheduleSummary(t),13,MUTED,false));}
             if(t.optBoolean("limit")){space(c,4);c.addView(text(TimerStore.balanceSummary(t),15,accent,true));}
             if(t.optBoolean("quota")){space(c,4);c.addView(text(TimerStore.quotaSummary(t),15,accent,true));}
@@ -494,10 +495,19 @@ public class MainActivity extends Activity {
         LinearLayout taskList=col();q.addView(taskList);taskList.addView(text("Add tasks such as Read (5-10) pages. Each range is drawn when the alarm goes off.",14,MUTED,false));space(taskList,8);
         EntryEditor routine=new EntryEditor(taskList,String.join("\n",migrated),"task",true,false,500);
         LinearLayout wheelPanel=col();q.addView(wheelPanel);
-        wheelPanel.addView(text("Select the saved wheels that can appear. Every alarm picks one eligible wheel at random, even if it was chosen last time.",14,MUTED,false));
-        List<WheelStore.Choice> wheelChoices=WheelStore.choices(WheelStore.read(this));Set<String> selectedWheels=new HashSet<>();JSONArray oldWheels=t.optJSONArray("wheels");if(oldWheels!=null)for(int k=0;k<oldWheels.length();k++)selectedWheels.add(oldWheels.optString(k));
-        List<CheckBox> wheelChecks=new ArrayList<>();for(WheelStore.Choice w:wheelChoices)wheelChecks.add(check(wheelPanel,w.name,selectedWheels.contains(w.id)));
-        if(wheelChoices.isEmpty())wheelPanel.addView(text("No saved wheels yet. Open Wheel → Saved wheels to create some first.",15,accent,true));
+        wheelPanel.addView(text("Select saved wheels. A linked collection can randomly choose Add or Remove at each alarm, or use only one direction.",14,MUTED,false));
+        JSONArray savedWheels=WheelStore.read(this);Set<String> selectedWheels=WheelStore.selectedIds(t.optJSONArray("wheels"));
+        List<String> regularIds=new ArrayList<>(),collectionIds=new ArrayList<>();List<CheckBox> wheelChecks=new ArrayList<>();List<Spinner> collectionModes=new ArrayList<>();
+        for(int j=0;j<savedWheels.length();j++){
+            JSONObject record=savedWheels.optJSONObject(j);if(record==null)continue;String base=record.optString("id"),title=record.optString("name");
+            if(record.optBoolean("collection")){
+                int current=WheelAlarmChoice.mode(base,selectedWheels);collectionIds.add(base);
+                collectionModes.add(choice(wheelPanel,title+" (linked collection)",new String[]{"Not selected","Random Add / Remove (both)","Add only","Remove only"},current));
+                if(current==WheelAlarmChoice.ADD||current==WheelAlarmChoice.REMOVE)wheelPanel.addView(text("This timer currently uses one direction only. Choose both for automatic Add / Remove.",12,MUTED,false));
+            }else{regularIds.add(base);wheelChecks.add(check(wheelPanel,title,selectedWheels.contains(base)));}
+        }
+        if(savedWheels.length()==0)wheelPanel.addView(text("No saved wheels yet. Open Wheel → Saved wheels to create some first.",15,accent,true));
+        wheelPanel.addView(text("Both: equal chance of either eligible direction. When one side has no stock, the other is chosen automatically.",13,MUTED,false));
         RadioGroup spinMode=options(wheelPanel,new String[]{"Fixed spins","Random spin count"},t.optInt("spinMin",1)==t.optInt("spinMax",1)?0:1);
         EditText spinMin=num(wheelPanel,"Spins / minimum",t.optString("spinMin","1")),spinMax=num(wheelPanel,"Maximum spins",t.optString("spinMax","1"));
         Runnable spinVisibility=()->spinMax.setVisibility(selected(spinMode)==1?View.VISIBLE:View.GONE);spinMode.setOnCheckedChangeListener((g,id)->spinVisibility.run());spinVisibility.run();
@@ -543,7 +553,8 @@ public class MainActivity extends Activity {
             Templates.validate(val(name));if((Templates.hasTracked(val(name))||Templates.hasQuota(val(name))))throw new IllegalArgumentException("Use tracked ranges in task or consequence text, not the timer name");long[] times=interval.values();long lo=0,hi=0;
             int mode=selected(resultMode);String tasks=mode==2?routine.raw():"";
             JSONArray chosenWheels=new JSONArray();long minSpins=1,maxSpins=1;if(mode==3){
-                for(int k=0;k<wheelChecks.size();k++)if(wheelChecks.get(k).isChecked())chosenWheels.put(wheelChoices.get(k).id);
+                for(int k=0;k<wheelChecks.size();k++)if(wheelChecks.get(k).isChecked())chosenWheels.put(regularIds.get(k));
+                for(int k=0;k<collectionModes.size();k++){int direction=collectionModes.get(k).getSelectedItemPosition();if(direction!=WheelAlarmChoice.OFF)chosenWheels.put(WheelAlarmChoice.id(collectionIds.get(k),direction));}
                 if(chosenWheels.length()==0)throw new IllegalArgumentException("Select at least one saved wheel");
                 minSpins=number(spinMin,1,100);maxSpins=selected(spinMode)==0?minSpins:number(spinMax,1,100);
                 if(minSpins>maxSpins)throw new IllegalArgumentException("Minimum spins exceeds maximum");
@@ -777,6 +788,7 @@ public class MainActivity extends Activity {
                 for(WheelModel.Item item:items)c.addView(text(item.name+"  •  "+item.owned+" / "+item.total,14,TEXT,false));
                 LinearLayout pair=row();space(c,8);c.addView(pair);
                 for(boolean add:new boolean[]{true,false}){WheelStore.Choice w=new WheelStore.Choice(r,add);Button b=button(add?"Open Add":"Open Remove",true,()->{savedWheelId=w.id;show("Saved spin");});if(!add)spaceHorizontal(pair);weight(pair,b);}
+                secondary(c,"Random Add / Remove",()->{JSONArray records=WheelStore.read(this);WheelStore.Choice chosen=WheelStore.chooseAlarm(records,new JSONArray().put(WheelAlarmChoice.id(r.optString("id"),WheelAlarmChoice.BOTH)),Chance.RNG);if(chosen==null){error("No eligible options remain");return;}savedWheelId=chosen.id;show("Saved spin");});
             }else{WheelStore.Choice w=new WheelStore.Choice(r,true);c.addView(text(w.options().names.size()+" available • "+w.options().inactive()+" grey"+(w.removeWinner()?" • Remove winners":""),14,MUTED,false));action(c,"Open wheel",()->{savedWheelId=w.id;show("Saved spin");});}
             LinearLayout tools=row();space(c,8);c.addView(tools);weight(tools,button("Edit",false,()->{if(linked)editCollection(r);else editSavedWheel(r);}));spaceHorizontal(tools);
             weight(tools,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete "+r.optString("name")+"?").setMessage("Timers will skip this wheel after deletion.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{WheelStore.delete(this,r.optString("id"));show("Saved wheels");}).show()));
@@ -1087,6 +1099,6 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 10",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 11",14,MUTED,false));
     }
 }
