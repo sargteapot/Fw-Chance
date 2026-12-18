@@ -106,3 +106,4 @@ Build seventeen verified: source ad771625add8b1cfb48d50c5059692011a72ed03, CI ru
 - Java 17 compilation against Android SDK and all 161 JVM tests passed, including five new wheel range regression tests. Signed CI/Hub publication pending verification. Phone UI check pending.
 
 - Release published under v0.1.17-alpha; CI build, lint, tests, signing, and publication passed. Independently verified non-debuggable APK versionCode 18, expected permanent signer, GitHub artifact digest, and published asset SHA-256 ef97a63c98d9e1b6808856615225d759a0efee2e0c838e37e499b2180c011f12. Hub catalogue refresh requested. Device/UI check remains pending.
+- Verified published Hub catalogue signature and Chance release metadata: build 18, exact APK digest and permanent signing certificate match; prior builds 17 and 16 remain listed. Hub publication completed successfully.
