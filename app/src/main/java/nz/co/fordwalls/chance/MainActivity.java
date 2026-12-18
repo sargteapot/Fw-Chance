@@ -408,15 +408,38 @@ public class MainActivity extends Activity {
         group.check(group.getChildAt(initial).getId());parent.addView(group);return group;
     }
     private int selected(RadioGroup r){for(int i=0;i<r.getChildCount();i++)if(r.getChildAt(i).getId()==r.getCheckedRadioButtonId())return i;return 0;}
+    private void styleEditorDialog(AlertDialog dialog){
+        Window window=dialog.getWindow();if(window!=null){
+            window.setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(bg(CARD,20),dp(10)));
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        for(int which:new int[]{DialogInterface.BUTTON_NEGATIVE,DialogInterface.BUTTON_POSITIVE,DialogInterface.BUTTON_NEUTRAL}){
+            Button b=dialog.getButton(which);if(b==null)continue;boolean primary=which==DialogInterface.BUTTON_POSITIVE;
+            b.setAllCaps(false);b.setTextSize(15);b.setTextColor(primary?BG:TEXT);b.setBackground(ripple(primary?accent:SECONDARY,12));
+            b.setMinHeight(dp(46));b.setPadding(dp(16),dp(8),dp(16),dp(8));
+            if(b.getLayoutParams() instanceof LinearLayout.LayoutParams){LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)b.getLayoutParams();lp.setMargins(dp(4),dp(4),dp(4),dp(4));b.setLayoutParams(lp);}
+        }
+    }
+    private void focusPromptField(AlertDialog dialog,EditText field,boolean selectAll){
+        field.requestFocus();if(selectAll)field.selectAll();else field.setSelection(field.length());
+        field.post(()->{if(dialog.isShowing()&&field.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);});
+    }
+    private boolean promptEnter(int actionId,KeyEvent event){
+        if(event!=null)return (event.getKeyCode()==KeyEvent.KEYCODE_ENTER||event.getKeyCode()==KeyEvent.KEYCODE_NUMPAD_ENTER);
+        return actionId==EditorInfo.IME_ACTION_DONE||actionId==EditorInfo.IME_ACTION_GO||actionId==EditorInfo.IME_ACTION_NEXT||actionId==EditorInfo.IME_NULL;
+    }
     private interface Accepted {void accept(String value);}
     private void textDialog(String title,String original,boolean template,boolean weighted,BooleanSupplier canAddMore,Accepted accepted){
         boolean adding=canAddMore!=null;
         LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
         String[] split=weighted?original.split("\\|",-1):new String[]{original};
         EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
-        EditText weightField=weighted?field(body,"Weight (1 = normal chance; 0 = disabled)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        CheckBox customWeight=weighted&&adding?check(body,"Enter a weight for each option",false):null;
+        LinearLayout weightPanel=col();if(weighted)body.addView(weightPanel);
+        EditText weightField=weighted?field(weightPanel,"Weight (1 = normal; 0 = disabled)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
         if(weightField!=null)weightField.setSelectAllOnFocus(true);
-        TextView addedStatus=adding?text("Type an item, then press Enter or Add. Press Done when finished.",13,MUTED,false):null;
+        if(customWeight!=null)weightPanel.setVisibility(View.GONE);
+        TextView addedStatus=adding?text("Press Enter or Add to keep adding. Tap Done when finished.",13,MUTED,false):null;
         if(adding)body.addView(addedStatus);
         TextView preview=template?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
         if(template){
@@ -428,7 +451,7 @@ public class MainActivity extends Activity {
                 RadioGroup tracking=options(range,new String[]{"Independent random result","Count towards running balance","Count towards total quota"},0);
                 ScrollView rangeScroll=new ScrollView(this);rangeScroll.addView(range);
                 AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(rangeScroll).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
-                dlg.show();dlg.getButton(-1).setOnClickListener(v->{try{
+                dlg.show();styleEditorDialog(dlg);dlg.getButton(-1).setOnClickListener(v->{try{
                     long a=number(lo,-1000000000,1000000000),b=number(hi,-1000000000,1000000000);if(a>b)throw new IllegalArgumentException("Minimum must not exceed maximum");
                     int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(selected(tracking)==1?"balance:":selected(tracking)==2?"quota:":"")+a+"-"+b+")");dlg.dismiss();
                 }catch(IllegalArgumentException e){error(e.getMessage());}});
@@ -438,8 +461,14 @@ public class MainActivity extends Activity {
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
         final int[] added={0};
-        entry.setImeOptions((weighted?EditorInfo.IME_ACTION_NEXT:EditorInfo.IME_ACTION_DONE)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        if(adding&&!weighted)entry.setImeActionLabel("Add",EditorInfo.IME_ACTION_DONE);
+        Runnable entryAction=()->{
+            boolean next=weighted&&(customWeight==null||customWeight.isChecked());
+            entry.setImeOptions((next?EditorInfo.IME_ACTION_NEXT:EditorInfo.IME_ACTION_DONE)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            entry.setImeActionLabel(next?"Next":adding?"Add":"Save",next?EditorInfo.IME_ACTION_NEXT:EditorInfo.IME_ACTION_DONE);
+            if(customWeight!=null){weightPanel.setVisibility(next?View.VISIBLE:View.GONE);if(!next)weightField.setText("1");}
+            if(entry.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).restartInput(entry);
+        };
+        entryAction.run();if(customWeight!=null)customWeight.setOnCheckedChangeListener((b,v)->{entryAction.run();focusPromptField(dlg,entry,false);});
         Runnable submit=()->{try{
             String value=val(entry);if(value.isEmpty()||value.contains("\n")||value.contains("\r"))throw new IllegalArgumentException("Enter a single, non-empty item");
             if(template)Templates.validate(value);
@@ -456,20 +485,19 @@ public class MainActivity extends Activity {
             if(weightField!=null){weightField.setText("1");weightField.setError(null);}
             if(preview!=null)preview.setText("Use (5-10) or (-5-4) for a random whole number.");
             addedStatus.setText(added[0]+" added • Enter another, or tap Done");
-            entry.requestFocus();
-            sc.smoothScrollTo(0,0);
+            sc.smoothScrollTo(0,0);focusPromptField(dlg,entry,false);
         }catch(IllegalArgumentException e){entry.setError(e.getMessage());entry.requestFocus();}};
         TextView.OnEditorActionListener enter=(view,actionId,event)->{
             if(event!=null){
                 if(event.getKeyCode()!=KeyEvent.KEYCODE_ENTER&&event.getKeyCode()!=KeyEvent.KEYCODE_NUMPAD_ENTER)return false;
                 if(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0)return true;
             }else if(actionId!=EditorInfo.IME_ACTION_DONE&&actionId!=EditorInfo.IME_ACTION_GO&&actionId!=EditorInfo.IME_ACTION_NEXT&&actionId!=EditorInfo.IME_NULL)return false;
-            if(weighted&&view==entry){weightField.requestFocus();weightField.selectAll();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(weightField,InputMethodManager.SHOW_IMPLICIT);return true;}
+            if(weighted&&view==entry&&(customWeight==null||customWeight.isChecked())){focusPromptField(dlg,weightField,true);return true;}
             submit.run();return true;
         };
         entry.setOnEditorActionListener(enter);
-        if(weightField!=null){weightField.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);weightField.setOnEditorActionListener(enter);}
-        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        if(weightField!=null){weightField.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);weightField.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);weightField.setOnEditorActionListener(enter);}
+        dlg.show();styleEditorDialog(dlg);dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dlg.getButton(-1).setOnClickListener(v->submit.run());
         entry.requestFocus();
         entry.post(()->{if(dlg.isShowing())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(entry,InputMethodManager.SHOW_IMPLICIT);});
@@ -507,7 +535,7 @@ public class MainActivity extends Activity {
         }
         void bulk(){
             LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,weighted?"One option per line — label | weight":"One entry per line",raw());
-            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();
+            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();styleEditorDialog(dlg);
             dlg.getButton(-1).setOnClickListener(v->{try{
                 ArrayList<String> list=new ArrayList<>();for(String s:val(e).split("\\r?\\n"))if(!s.trim().isEmpty())list.add(s.trim());
                 if(list.size()>limit)throw new IllegalArgumentException("Too many entries");
@@ -891,7 +919,7 @@ public class MainActivity extends Activity {
     }
     private void nameDraftWheel(String raw,boolean removeWinner,Set<Integer> removed){
         LinearLayout body=col();body.setPadding(dp(20),dp(10),dp(20),dp(10));EditText name=str(body,"Wheel name","");
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Save wheel").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();d.show();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Save wheel").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();d.show();styleEditorDialog(d);
         d.getButton(-1).setOnClickListener(v->{try{WheelStore.upsert(this,UUID.randomUUID().toString(),val(name),false,raw,Collections.emptyList(),removeWinner,removed);d.dismiss();show("Saved wheels");}catch(IllegalArgumentException e){name.setError(e.getMessage());}});
     }
     private void savedWheelsPage(){
@@ -922,22 +950,68 @@ public class MainActivity extends Activity {
             WheelStore.upsert(this,r==null?UUID.randomUUID().toString():r.optString("id"),val(name),false,editor.raw(),Collections.emptyList(),remove.isChecked(),removed);show("Saved wheels");});
     }
     private void editCollection(JSONObject r){
-        show("Edit collection");heading(content,r==null?"New linked collection":"Edit linked collection","Set the total copies and the number you already own. The Add and Remove wheels use the remaining and owned quantities respectively.");
+        show("Edit collection");heading(content,r==null?"New linked collection":"Edit linked collection","Owned copies can be removed; available copies can be added.");
         LinearLayout c=card(content);EditText name=str(c,"Collection name",r==null?"":r.optString("name"));ArrayList<WheelModel.Item> items=r==null?new ArrayList<>():WheelStore.items(r);
-        LinearLayout rows=col();c.addView(rows);Runnable[] render={null};render[0]=()->{
-            rows.removeAllViews();if(items.isEmpty())rows.addView(text("No items yet",14,MUTED,false));
-            for(int i=0;i<items.size();i++){int index=i;WheelModel.Item item=items.get(i);LinearLayout line=row();line.setPadding(dp(8),dp(4),dp(6),dp(4));line.setBackground(bg(FIELD,12));LinearLayout label=col();label.addView(text(item.name,16,TEXT,true));label.addView(text(item.owned+" owned • "+(item.total-item.owned)+" available",13,MUTED,false));weight(line,label);
-                line.addView(button("Edit",false,()->collectionItemDialog(items,index,render[0])));spaceHorizontal(line);line.addView(button("×",false,()->{items.remove(index);render[0].run();}));rows.addView(line);space(rows,6);
+        TextView summary=text("",14,accent,true);c.addView(summary);space(c,8);
+        LinearLayout rows=col();c.addView(rows);LinearLayout actions=row();c.addView(actions);
+        Runnable[] render={null};Button add=button("+ Add item",false,()->collectionItemDialog(items,-1,render[0]));weight(actions,add);spaceHorizontal(actions);Button paste=button("Paste items",false,()->collectionPasteDialog(items,render[0]));weight(actions,paste);
+        render[0]=()->{
+            rows.removeAllViews();long owned=0,total=0;for(WheelModel.Item i:items){owned+=i.owned;total+=i.total;}
+            summary.setText(items.size()+" items • "+owned+" owned • "+(total-owned)+" available");
+            if(items.isEmpty())rows.addView(text("No items yet",14,MUTED,false));
+            for(int i=0;i<Math.min(items.size(),4);i++){int index=i;WheelModel.Item item=items.get(i);LinearLayout line=row();line.setPadding(dp(10),dp(5),dp(5),dp(5));line.setBackground(bg(FIELD,12));LinearLayout label=col();label.addView(text(item.name,16,TEXT,true));label.addView(text(item.owned+" / "+item.total+" owned • "+(item.total-item.owned)+" available",13,MUTED,false));weight(line,label);
+                Button edit=button("Edit",false,()->collectionItemDialog(items,index,render[0]));line.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(line);Button del=button("×",false,()->{items.remove(index);render[0].run();});del.setContentDescription("Remove "+item.name);line.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(line);space(rows,6);
             }
-        };render[0].run();secondary(c,"+ Add item",()->collectionItemDialog(items,-1,render[0]));
+            if(items.size()>4){Button more=button("Manage all ("+items.size()+")",false,()->collectionManage(items,render[0]));rows.addView(more);space(rows,6);}
+            add.setEnabled(items.size()<WheelModel.MAX);paste.setEnabled(items.size()<WheelModel.MAX);
+        };render[0].run();
         action(c,"Save linked wheels",()->{WheelStore.upsert(this,r==null?UUID.randomUUID().toString():r.optString("id"),val(name),true,"",items);show("Saved wheels");});
     }
+    private void collectionManage(ArrayList<WheelModel.Item> items,Runnable changed){
+        String[] labels=items.stream().map(i->i.name+"  •  "+i.owned+" / "+i.total+" owned").toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("Manage items").setItems(labels,(d,w)->new AlertDialog.Builder(this).setTitle(items.get(w).name).setItems(new String[]{"Edit","Remove"},(dd,choice)->{if(choice==0)collectionItemDialog(items,w,changed);else{items.remove(w);changed.run();}}).show()).setNegativeButton("Done",null).show();
+    }
+    private void collectionPasteDialog(ArrayList<WheelModel.Item> items,Runnable changed){
+        LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(4));
+        body.addView(text("One item per line. Optional: item | total | owned",14,MUTED,false));space(body,8);
+        EditText input=multiline(body,"Items","");input.setHint("Black string | 6 | 0\nYellow\nWhite | 2 | 1");ScrollView sc=new ScrollView(this);sc.addView(body);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Paste items").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Add all",null).create();dlg.show();styleEditorDialog(dlg);
+        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{try{List<WheelModel.Item> next=CollectionEntries.append(items,val(input));items.clear();items.addAll(next);changed.run();dlg.dismiss();}catch(IllegalArgumentException e){input.setError(e.getMessage());}});
+        focusPromptField(dlg,input,false);
+    }
     private void collectionItemDialog(ArrayList<WheelModel.Item> items,int index,Runnable changed){
-        if(index<0&&items.size()>=WheelModel.MAX)throw new IllegalArgumentException("Collection is full");
-        WheelModel.Item old=index<0?null:items.get(index);LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        EditText name=str(body,"Item name",old==null?"":old.name),total=num(body,"Total copies",old==null?"1":Long.toString(old.total)),owned=num(body,"Already owned",old==null?"0":Long.toString(old.owned));
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(old==null?"Add item":"Edit item").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();d.show();
-        d.getButton(-1).setOnClickListener(v->{try{WheelModel.Item n=new WheelModel.Item(val(name),number(total,1,Picker.MAX_STOCK),number(owned,0,Picker.MAX_STOCK));for(int i=0;i<items.size();i++)if(i!=index&&items.get(i).name.equalsIgnoreCase(n.name))throw new IllegalArgumentException("Edit the existing item to change its quantity");if(index<0)items.add(n);else items.set(index,n);changed.run();d.dismiss();}catch(IllegalArgumentException e){error(e.getMessage());}});
+        boolean adding=index<0;if(adding&&items.size()>=WheelModel.MAX)throw new IllegalArgumentException("Collection is full");
+        WheelModel.Item old=adding?null:items.get(index);LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(4));
+        EditText name=str(body,"Item name",adding?"":old.name);name.setHint("Enter a name");
+        LinearLayout quantities=row();body.addView(quantities);LinearLayout left=col(),right=col();weight(quantities,left);spaceHorizontal(quantities);weight(quantities,right);
+        EditText total=num(left,"Total copies",adding?"1":Long.toString(old.total)),owned=num(right,"Already owned",adding?"0":Long.toString(old.owned));total.setSelectAllOnFocus(true);owned.setSelectAllOnFocus(true);
+        TextView status=text(adding?"Add keeps this prompt open for the next item.":"Owned cannot exceed total copies.",13,MUTED,false);body.addView(status);space(body,6);
+        ScrollView sc=new ScrollView(this);sc.addView(body);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(adding?"Add items":"Edit item").setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
+        int[] added={0};
+        Runnable submit=()->{
+            name.setError(null);total.setError(null);owned.setError(null);
+            long a,b;
+            try{a=number(total,1,Picker.MAX_STOCK);}catch(IllegalArgumentException e){total.setError(e.getMessage());focusPromptField(dlg,total,true);return;}
+            try{b=number(owned,0,Picker.MAX_STOCK);}catch(IllegalArgumentException e){owned.setError(e.getMessage());focusPromptField(dlg,owned,true);return;}
+            if(b>a){owned.setError("Cannot exceed total copies");focusPromptField(dlg,owned,true);return;}
+            try{
+                WheelModel.Item item=new WheelModel.Item(val(name),a,b);
+                List<WheelModel.Item> next=CollectionEntries.put(items,index,item);items.clear();items.addAll(next);changed.run();
+                if(!adding){dlg.dismiss();return;}
+                if(items.size()>=WheelModel.MAX){dlg.dismiss();error("Collection is full");return;}
+                added[0]++;name.setText("");total.setText("1");owned.setText("0");status.setText(added[0]+" added • Ready for the next item");
+                sc.smoothScrollTo(0,0);focusPromptField(dlg,name,false);
+            }catch(IllegalArgumentException e){name.setError(e.getMessage());focusPromptField(dlg,name,false);}
+        };
+        name.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);total.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);owned.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);owned.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);
+        TextView.OnEditorActionListener listener=(v,actionId,event)->{
+            if(!promptEnter(actionId,event))return false;if(event!=null&&(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0))return true;
+            if(v==name)focusPromptField(dlg,total,true);else if(v==total)focusPromptField(dlg,owned,true);else submit.run();return true;
+        };
+        name.setOnEditorActionListener(listener);total.setOnEditorActionListener(listener);owned.setOnEditorActionListener(listener);
+        dlg.show();styleEditorDialog(dlg);dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->submit.run());focusPromptField(dlg,name,false);
     }
     private void animateSpin(WheelView wheel,WheelStore.Spin spin,Runnable done){
         float target=(float)spin.options.winnerRotation(spin.winner),delta=(target-wheel.rotation%360+360)%360;
@@ -1049,7 +1123,7 @@ public class MainActivity extends Activity {
         };
         entry.setOnEditorActionListener(listener);
         if(value!=null){value.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);value.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);value.setOnEditorActionListener(listener);}
-        dlg.show();dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.show();styleEditorDialog(dlg);dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dlg.getButton(-1).setOnClickListener(v->submit.run());entry.requestFocus();
         entry.post(()->{if(dlg.isShowing())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(entry,InputMethodManager.SHOW_IMPLICIT);});
     }
@@ -1080,7 +1154,7 @@ public class MainActivity extends Activity {
             for(Picker.Item i:items)lines.add(i.label+(mode==Picker.WEIGHTED?" | "+Picker.weightText(i.weight):mode==Picker.STOCK?" | "+i.stock:""));
             LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
             EditText input=multiline(body,mode==Picker.WEIGHTED?"One per line: item | weight":mode==Picker.STOCK?"One per line: item | quantity":"One item per line",String.join("\n",lines));
-            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();
+            AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();styleEditorDialog(dlg);
             dlg.getButton(-1).setOnClickListener(v->{try{
                 ArrayList<Picker.Item> next=new ArrayList<>(),unmatched=new ArrayList<>(items);
                 for(String raw:val(input).split("\r?\n")){
@@ -1220,6 +1294,6 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 12",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 13",14,MUTED,false));
     }
 }
