@@ -28,7 +28,9 @@ public class MainActivity extends Activity {
     private int accent=0xff62b9ff;
     private LinearLayout root,content,nav;
     private String screen="Home";
-    private String alarmTimerId="",alarmEvent="",savedWheelId="";
+    private String alarmTimerId="",alarmEvent="",savedWheelId="",taskId="",taskEvent="";
+    private TextView taskCountdown;
+    private int taskHistoryFilter=0,taskHistoryLimit=50;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Map<String,TextView> statusViews=new HashMap<>();
     private boolean visible=false;
@@ -39,23 +41,35 @@ public class MainActivity extends Activity {
             String snapshot=list.toString();if(!snapshot.equals(timerSnapshot)){show("Timers");}
             for(JSONObject t:list){TextView v=statusViews.get(t.optString("id"));if(v!=null)v.setText(timerStatus(t));}
         }
+        if("Task".equals(screen)){JSONObject t=TimerStore.find(TimerStore.timers(MainActivity.this),taskId);
+            if(t==null)show("Timers");
+            else if(!"task".equals(t.optString("state"))||!taskEvent.equals(t.optString("event"))){if(!t.optString("lastOutcome").isEmpty())show("Outcome");else show("Timers");}
+            else if(taskCountdown!=null)taskCountdown.setText(timerStatus(t));
+        }
         handler.postDelayed(this,1000);
     }};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         TimerStore.createChannels(this);
-        if(b!=null)screen=b.getString("screen","Home");
-        if(getIntent().getData()!=null)screen="Timers";
-        if(!Arrays.asList("Home","Timers","History","Settings").contains(screen))screen="Home";
-        show(screen);if(getIntent().getData()!=null)routeIntent(getIntent());
+        if(b!=null){screen=b.getString("screen","Home");taskId=b.getString("taskId","");taskEvent=b.getString("taskEvent","");alarmTimerId=b.getString("alarmId","");alarmEvent=b.getString("alarmEvent","");savedWheelId=b.getString("savedWheelId","");taskHistoryFilter=b.getInt("historyFilter",0);}
+        if(!Arrays.asList("Home","Timers","History","Settings","Task","Outcome","Task history","Alarm wheel","Saved wheels","Saved spin","Wheel","Cards").contains(screen))screen="Home";
+        show(screen);if(b==null&&getIntent().getData()!=null)routeIntent(getIntent());
     }
-    @Override protected void onSaveInstanceState(Bundle b){b.putString("screen",screen);super.onSaveInstanceState(b);}
+    @Override protected void onSaveInstanceState(Bundle b){b.putString("screen",screen);b.putString("taskId",taskId);b.putString("taskEvent",taskEvent);b.putString("alarmId",alarmTimerId);b.putString("alarmEvent",alarmEvent);b.putString("savedWheelId",savedWheelId);b.putInt("historyFilter",taskHistoryFilter);super.onSaveInstanceState(b);}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);routeIntent(i);}
-    private void routeIntent(Intent i){Uri u=i.getData();if(u!=null&&"wheel".equals(u.getHost())&&u.getPathSegments().size()==2){openAlarmWheel(u.getPathSegments().get(0),u.getPathSegments().get(1));}else show("Timers");}
+    private void routeIntent(Intent i){Uri u=i.getData();
+        if(u!=null&&u.getPathSegments().size()==2){String id=u.getPathSegments().get(0),event=u.getPathSegments().get(1);
+            if("wheel".equals(u.getHost())){openAlarmWheel(id,event);return;}
+            if("task".equals(u.getHost())){openTask(id,event);return;}
+            if("outcome".equals(u.getHost())){openOutcome(id);return;}
+        }show("Timers");
+    }
+    private void openTask(String id,String event){taskId=id;taskEvent=event;show("Task");}
+    private void openOutcome(String id){taskId=id;show("Outcome");}
     private void openAlarmWheel(String id,String event){alarmTimerId=id;alarmEvent=event;show("Alarm wheel");}
     @Override protected void onResume(){super.onResume();visible=true;TimerStore.restore(this,false);if("Timers".equals(screen)||"Settings".equals(screen))show(screen);handler.removeCallbacks(ticker);handler.post(ticker);}
     @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);super.onPause();}
-    @Override public void onBackPressed(){if("Edit timer".equals(screen)||"Alarm wheel".equals(screen))show("Timers");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
+    @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private android.content.SharedPreferences prefs(){return TimerStore.prefs(this);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -129,13 +143,14 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=col();content.setPadding(dp(18),dp(10),dp(18),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav=row();nav.setPadding(dp(8),dp(7),dp(8),dp(7));nav.setBackgroundColor(CARD);
         for(String tab:new String[]{"Home","Timers","History","Settings"}){
-            boolean active=tab.equals(destination)||("Home".equals(tab)&&!Arrays.asList("Timers","History","Settings","Edit timer","Alarm wheel").contains(destination))||("Timers".equals(tab)&&Arrays.asList("Edit timer","Alarm wheel").contains(destination));
+            boolean active=tab.equals(destination)||("Home".equals(tab)&&!Arrays.asList("Timers","History","Settings","Edit timer","Alarm wheel","Task","Outcome","Task history").contains(destination))||("Timers".equals(tab)&&Arrays.asList("Edit timer","Alarm wheel","Task","Outcome").contains(destination))||("History".equals(tab)&&"Task history".equals(destination));
             TextView v=text(tab,13,active?BG:MUTED,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(48));v.setPadding(0,dp(13),0,dp(13));v.setBackground(ripple(active?accent:CARD,12));v.setOnClickListener(w->show(tab));v.setContentDescription(tab+(active?", selected":""));weight(nav,v);
         }root.addView(nav);setContentView(root);
         root.requestApplyInsets();
         switch(destination){
             case "Home":home();break;case "Timers":timersPage();break;case "History":historyPage();break;case "Settings":settingsPage();break;
             case "Number":numberTool();break;case "Dice":diceTool();break;case "Wheel":wheelTool();break;
+            case "Task":taskPage();break;case "Outcome":outcomePage();break;case "Task history":taskHistoryPage();break;
             case "Saved wheels":savedWheelsPage();break;case "Saved spin":savedSpinPage();break;case "Alarm wheel":alarmWheelPage();break;
             case "Picker":pickerTool();break;case "Shuffle":listTool("Shuffle");break;case "Teams":listTool("Teams");break;
             case "Coin":coinTool();break;case "Colours":colourTool();break;case "Cards":cardTool();break;
@@ -271,18 +286,49 @@ public class MainActivity extends Activity {
             if(!t.optString("result").isEmpty()){space(c,5);c.addView(text("Last: "+t.optString("result"),15,TEXT,false));}
             LinearLayout r=row();space(c,9);c.addView(r);
             if("task".equals(state)){
-                weight(r,button("Silence",false,()->timerCommand(id,"silence")));spaceHorizontal(r);weight(r,button("Task completed",true,()->timerCommand(id,"done")));
-            }else if("wheel".equals(state)){weight(r,button("Open wheel",true,()->openAlarmWheel(id,t.optString("event"))));spaceHorizontal(r);weight(r,button("Silence",false,()->timerCommand(id,"silence")));}
-            else if("waiting".equals(state)){weight(r,button("Done",true,()->timerCommand(id,"done")));weight(r,button("Skip",false,()->timerCommand(id,"skip")));weight(r,button("Snooze",false,()->timerCommand(id,"snooze")));}
+                weight(r,button("Open task",true,()->openTask(id,t.optString("event"))));spaceHorizontal(r);weight(r,button("Silence",false,()->eventCommand(t,"silence")));
+            }else if("wheel".equals(state)){weight(r,button("Open wheel",true,()->openAlarmWheel(id,t.optString("event"))));spaceHorizontal(r);weight(r,button("Silence",false,()->eventCommand(t,"silence")));}
+            else if("waiting".equals(state)){weight(r,button("Done",true,()->eventCommand(t,"done")));weight(r,button("Skip",false,()->eventCommand(t,"skip")));weight(r,button("Snooze",false,()->eventCommand(t,"snooze")));}
             else if("running".equals(state))weight(r,button("Pause",true,()->timerCommand(id,"pause")));
             else if(TimerStore.quotaExhausted(t))weight(r,button("Reset quota & restart",true,()->new AlertDialog.Builder(this).setTitle("Reset the quota?").setMessage("This clears the used total and restarts the timer.").setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,w)->{if(!TimerStore.notifications(this)){requestNotifications();return;}timerCommand(id,"resetQuota");}).show()));
             else weight(r,button("Start",true,()->{if(!TimerStore.notifications(this)){requestNotifications();return;}timerCommand(id,"resume");}));
             if(!"stopped".equals(state)&&!"task".equals(state)){spaceHorizontal(r);weight(r,button("Stop",false,()->timerCommand(id,"stop")));}
-            if("task".equals(state))secondary(c,"Mark task failed",()->new AlertDialog.Builder(this).setTitle("Mark this task failed?").setNegativeButton("Cancel",null).setPositiveButton("Fail task",(d,w)->timerCommand(id,"fail")).show());
+            if(!"task".equals(state)&&!"wheel".equals(state)&&!t.optString("event").isEmpty()&&!t.optBoolean("muted")&&!t.optBoolean("silent"))secondary(c,"Silence alarm",()->eventCommand(t,"silence"));
+            if("task".equals(state)){LinearLayout decision=row();space(c,8);c.addView(decision);weight(decision,decisionButton("Completed",true,()->{TimerStore.command(this,id,t.optString("event"),"done");openOutcome(id);}));spaceHorizontal(decision);weight(decision,decisionButton("Failed",false,()->confirmTaskFailure(id,t.optString("event"))));}
+            if(!t.optString("lastOutcome").isEmpty())secondary(c,"View last task outcome",()->openOutcome(id));
             LinearLayout rr=row();space(c,8);c.addView(rr);weight(rr,button("Edit",false,()->timerEditor(t)));spaceHorizontal(rr);weight(rr,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete timer?").setMessage(t.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->timerCommand(id,"delete")).show()));
         }
     }
     private void timerCommand(String id,String command){TimerStore.command(this,id,null,command);show("Timers");}
+    private void eventCommand(JSONObject timer,String command){TimerStore.command(this,timer.optString("id"),timer.optString("event"),command);show("Timers");}
+    private Button decisionButton(String title,boolean success,Runnable click){
+        Button b=button(title,true,click);b.setBackground(ripple(success?0xff24895c:0xffa83b45,14));b.setTextColor(0xffffffff);b.setTextSize(17);b.setMinHeight(dp(62));return b;
+    }
+    private void confirmTaskFailure(String id,String event){new AlertDialog.Builder(this).setTitle("Mark this task failed?").setMessage("A consequence will be selected if this timer has any.").setNegativeButton("Cancel",null).setPositiveButton("Fail task",(d,w)->{TimerStore.command(this,id,event,"fail");openOutcome(id);}).show();}
+    private void taskPage(){
+        JSONObject t=TimerStore.find(TimerStore.timers(this),taskId);
+        if(t==null){heading(content,"Task unavailable","");secondary(content,"Back to timers",()->show("Timers"));return;}
+        if(!"task".equals(t.optString("state"))||!taskEvent.equals(t.optString("event"))){if(!t.optString("lastOutcome").isEmpty()){show("Outcome");return;}heading(content,"This task is no longer active","");action(content,"Back to timers",()->show("Timers"));return;}
+        heading(content,t.optString("name"),"Active task");LinearLayout hero=card(content);
+        TextView task=text(t.optString("result"),30,TEXT,true);task.setGravity(Gravity.CENTER);task.setTextIsSelectable(true);task.setPadding(dp(3),dp(22),dp(3),dp(22));hero.addView(task);
+        taskCountdown=text(timerStatus(t),19,accent,true);taskCountdown.setGravity(Gravity.CENTER);hero.addView(taskCountdown);
+        space(hero,16);Button complete=decisionButton("✓  Task completed",true,()->{TimerStore.command(this,taskId,taskEvent,"done");show("Outcome");});hero.addView(complete);
+        space(hero,10);hero.addView(decisionButton("×  Task failed",false,()->confirmTaskFailure(taskId,taskEvent)));
+        secondary(hero,t.optBoolean("strictRing")?"Emergency silence":"Silence alarm",()->{TimerStore.command(this,taskId,taskEvent,"silence");show("Task");});
+        hero.addView(text("Silencing the alarm does not complete the task.",14,MUTED,false));secondary(content,"Back to timers",()->show("Timers"));
+    }
+    private void outcomePage(){
+        JSONObject t=TimerStore.find(TimerStore.timers(this),taskId);
+        if(t==null||t.optString("lastOutcome").isEmpty()){heading(content,"No task outcome yet","");secondary(content,"Back to timers",()->show("Timers"));return;}
+        boolean failed="failed".equals(t.optString("lastOutcomeStatus"))||t.optString("lastOutcome").startsWith("Task failed:");
+        String task=t.optString("lastTask"),consequence=t.optString("lastConsequence");
+        if(task.isEmpty()){TaskOutcome legacy=TaskOutcome.legacy(t.optString("lastOutcome"));if(legacy!=null){task=legacy.task;consequence=legacy.consequence;}else task=t.optString("lastOutcome");}
+        heading(content,t.optString("name"),"Task outcome");LinearLayout hero=card(content);
+        hero.setBackground(bg(failed?0xff492b36:0xff1b3d37,20));TextView status=text(failed?"TASK FAILED":"TASK COMPLETED",27,failed?0xffffb4b9:0xff9af0bb,true);status.setGravity(Gravity.CENTER);hero.addView(status);
+        space(hero,14);TextView taskLabel=text(task,21,TEXT,false);taskLabel.setGravity(Gravity.CENTER);hero.addView(taskLabel);
+        if(failed){LinearLayout c=card(content);c.addView(text("CONSEQUENCE",17,0xffffa6a9,true));TextView value=text(consequence.isEmpty()?"No consequence configured":consequence,30,TEXT,true);value.setTextIsSelectable(true);value.setGravity(Gravity.CENTER);value.setPadding(dp(5),dp(20),dp(5),dp(20));c.addView(value);}
+        String e=t.optString("lastOutcomeEvent");action(content,"Acknowledge",()->{if(!e.isEmpty())TimerStore.command(this,taskId,e,"done");show("Timers");});secondary(content,"Task history",()->{taskHistoryFilter=failed?2:0;taskHistoryLimit=50;show("Task history");});
+    }
     private final class DurationEditor {
         final EditText minimum,maximum;final Spinner minUnit,maxUnit;final LinearLayout maxPanel;
         final RadioGroup mode;final long[] factors={1000,60000,3600000,86400000};
@@ -486,7 +532,10 @@ public class MainActivity extends Activity {
         EntryEditor consequences=new EntryEditor(deadline,t.optString("consequences"),"consequence",true,false,500);
         LinearLayout extra=card(content);heading(extra,"Options","");
         CheckBox wait=check(extra,"Wait for Done before repeating",t.optBoolean("wait")),hidden=check(extra,"Hide reminder countdown",t.optBoolean("hidden",true)),silent=check(extra,"Silent notification",t.optBoolean("silent"));
-        Runnable deadlineVisibility=()->{deadline.setVisibility(timedTask.isChecked()?View.VISIBLE:View.GONE);wait.setVisibility(timedTask.isChecked()?View.GONE:View.VISIBLE);};
+        CheckBox strict=check(extra,"Keep ringing until task is resolved",t.optBoolean("strictRing"));TextView strictHelp=text("No automatic sound timeout in this mode. Emergency silence and system alarm volume remain available.",13,MUTED,false);extra.addView(strictHelp);
+        Runnable strictVisibility=()->{boolean available=!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked());strict.setVisibility(available?View.VISIBLE:View.GONE);strictHelp.setVisibility(available?View.VISIBLE:View.GONE);};
+        wait.setOnCheckedChangeListener((b,v)->strictVisibility.run());silent.setOnCheckedChangeListener((b,v)->strictVisibility.run());
+        Runnable deadlineVisibility=()->{deadline.setVisibility(timedTask.isChecked()?View.VISIBLE:View.GONE);wait.setVisibility(timedTask.isChecked()?View.GONE:View.VISIBLE);strictVisibility.run();};
         timedTask.setOnCheckedChangeListener((b,v)->deadlineVisibility.run());deadlineVisibility.run();
         action(content,old==null?"Start timer":"Save & restart",()->{
             if(val(name).isEmpty())throw new IllegalArgumentException("Enter a timer name");
@@ -513,8 +562,9 @@ public class MainActivity extends Activity {
             if(!TimerStore.notifications(this)){requestNotifications();error("Enable notifications, then press Start again");return;}
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
-            TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",mode==3);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
+            TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",mode==3);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"strictRing",strict.isChecked()&&!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked()));TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
             JSONObject current=TimerStore.find(list,id);
+            if(current!=null)for(String k:new String[]{"lastOutcome","lastTask","lastConsequence","lastOutcomeStatus","lastTaskEvent","lastOutcomeEvent","lastOutcomeAt"})if(current.has(k))TimerStore.put(item,k,current.opt(k));
             TimerStore.put(item,"limit",limit.isChecked());
             if(limit.isChecked()){
                 long lower=number(totalMin,-Balance.MAX,Balance.MAX),upper=number(totalMax,-Balance.MAX,Balance.MAX),start=number(startBalance,-Balance.MAX,Balance.MAX);
@@ -958,26 +1008,53 @@ public class MainActivity extends Activity {
         action(c,"Generate palette",()->{int n=count(qty,20);swatches.removeAllViews();ArrayList<String> codes=new ArrayList<>();for(int i=0;i<n;i++){int rgb=Chance.RNG.nextInt(0x1000000),colour=rgb|0xff000000;String hex=String.format(Locale.ROOT,"#%06X",rgb);codes.add(hex);TextView sw=text(hex,18,((Color.red(colour)*299+Color.green(colour)*587+Color.blue(colour)*114)/1000)>140?Color.BLACK:Color.WHITE,true);sw.setGravity(Gravity.CENTER);sw.setBackground(bg(colour,10));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.bottomMargin=dp(6);swatches.addView(sw,lp);sw.setOnClickListener(v->copy(hex));}result(result,"Colours",String.join("  ",codes));});
     }
     private void cardTool(){
-        heading(content,"Card draw","Draw from a shuffled standard deck.");LinearLayout c=card(content);EditText qty=num(c,"Cards to draw","1");CheckBox jokers=check(c,"Include jokers",false);TextView remaining=text("",15,MUTED,true);c.addView(remaining);TextView outcome=resultBox(c);
+        heading(content,"Card draw","Draw without replacement. Your deck is saved until you reshuffle.");LinearLayout c=card(content);EditText qty=num(c,"Cards to draw",saved("cards.qty","1"));CheckBox jokers=check(c,"Include jokers",Boolean.parseBoolean(saved("cards.jokers","false")));TextView remaining=text("",15,MUTED,true);c.addView(remaining);TextView outcome=resultBox(c);
         ArrayList<String> deck=new ArrayList<>();
-        Runnable reset=()->{deck.clear();for(String suit:new String[]{"♠","♥","♦","♣"})for(String rank:new String[]{"A","2","3","4","5","6","7","8","9","10","J","Q","K"})deck.add(rank+suit);if(jokers.isChecked()){deck.add("Red Joker");deck.add("Black Joker");}Collections.shuffle(deck,Chance.RNG);remaining.setText(deck.size()+" cards remaining");};
-        reset.run();jokers.setOnCheckedChangeListener((b,checked)->reset.run());action(c,"Draw",()->{int n=count(qty,54);if(n>deck.size())throw new IllegalArgumentException("Not enough cards — reshuffle first");ArrayList<String> out=new ArrayList<>();for(int i=0;i<n;i++)out.add(deck.remove(deck.size()-1));remaining.setText(deck.size()+" cards remaining");result(outcome,"Cards",String.join("  ",out));});secondary(c,"Reshuffle deck",reset);
+        Runnable update=()->remaining.setText(deck.size()+" cards remaining");
+        Runnable persist=()->{if(!prefs().edit().putString("tool.cards.deck",String.join("\n",deck)).putString("tool.cards.jokers",Boolean.toString(jokers.isChecked())).putString("tool.cards.qty",val(qty)).commit())throw new IllegalStateException("Could not save deck");update.run();};
+        Runnable reset=()->{deck.clear();deck.addAll(Deck.shuffled(jokers.isChecked(),Chance.RNG));persist.run();};
+        if(prefs().contains("tool.cards.deck")){try{deck.addAll(Deck.restore(saved("cards.deck",""),jokers.isChecked()));update.run();}catch(IllegalArgumentException e){reset.run();}}
+        else reset.run();
+        jokers.setOnCheckedChangeListener((b,checked)->reset.run());action(c,"Draw",()->{List<String> cards=Deck.draw(deck,count(qty,54));persist.run();result(outcome,"Cards",String.join("  ",cards));});
+        secondary(c,"Reshuffle deck",()->new AlertDialog.Builder(this).setTitle("Reshuffle the entire deck?").setMessage("All drawn cards will return to the deck.").setNegativeButton("Cancel",null).setPositiveButton("Reshuffle",(d,w)->reset.run()).show());
     }
     private void historyPage(){
-        heading(content,"History","Your latest 200 results, stored only on this phone.");JSONArray a=TimerStore.array(prefs().getString("history","[]"));
+        heading(content,"History","Your latest 200 results, stored only on this phone.");action(content,"Task history & consequences",()->{taskHistoryFilter=0;taskHistoryLimit=50;show("Task history");});space(content,8);JSONArray a=TimerStore.array(prefs().getString("history","[]"));
         if(a.length()==0)content.addView(text("Nothing generated yet.",15,MUTED,false));
         else secondary(content,"Clear history",()->new AlertDialog.Builder(this).setTitle("Clear all result history?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{prefs().edit().remove("history").commit();show("History");}).show());
         space(content,10);
         for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;LinearLayout c=card(content);c.addView(text(o.optString("tool"),16,accent,true));c.addView(text(o.optString("result"),17,TEXT,false));c.addView(text(DateFormat.getDateTimeInstance().format(new Date(o.optLong("time"))),12,MUTED,false));c.setOnLongClickListener(v->{copy(o.optString("result"));return true;});}
     }
+    private void taskHistoryPage(){
+        heading(content,"Task history","Completed and failed tasks, including the consequence actually issued.");
+        JSONArray history=TimerStore.taskHistory(this);int completed=0,failed=0;for(int i=0;i<history.length();i++){JSONObject e=history.optJSONObject(i);if(e!=null){if("failed".equals(e.optString("status")))failed++;else completed++;}}
+        LinearLayout summary=card(content);summary.addView(text(completed+" completed   •   "+failed+" failed",19,TEXT,true));
+        RadioGroup filter=options(summary,new String[]{"All tasks","Completed","Failed & consequences"},taskHistoryFilter);filter.setOnCheckedChangeListener((g,id)->{taskHistoryFilter=selected(filter);taskHistoryLimit=50;show("Task history");});
+        int matches=0,shown=0;for(int i=0;i<history.length();i++){JSONObject e=history.optJSONObject(i);if(e==null)continue;boolean failure="failed".equals(e.optString("status"));if(taskHistoryFilter==1&&failure||taskHistoryFilter==2&&!failure)continue;matches++;if(shown>=taskHistoryLimit)continue;shown++;
+            LinearLayout c=card(content);c.addView(text(failure?"FAILED":"COMPLETED",16,failure?0xffffa6a9:0xff9af0bb,true));space(c,5);c.addView(text(e.optString("name"),16,MUTED,true));c.addView(text(e.optString("task"),20,TEXT,true));
+            if(failure){space(c,9);c.addView(text("Consequence",14,MUTED,true));c.addView(text(e.optString("consequence").isEmpty()?"None configured":e.optString("consequence"),22,TEXT,true));}
+            c.addView(text(DateFormat.getDateTimeInstance().format(new Date(e.optLong("time"))),12,MUTED,false));
+            c.setOnLongClickListener(v->{copy(e.optString("task")+(failure?"\nConsequence: "+e.optString("consequence"):""));return true;});
+        }
+        if(matches==0)content.addView(text("No matching tasks yet.",15,MUTED,false));if(matches>shown)secondary(content,"Show more ("+shown+" of "+matches+")",()->{taskHistoryLimit+=50;show("Task history");});
+        if(history.length()>0)secondary(content,"Clear task history",()->new AlertDialog.Builder(this).setTitle("Clear all task outcomes?").setMessage("General result history will remain.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{prefs().edit().putString("task.history","[]").commit();show("Task history");}).show());
+    }
     private void settingsPage(){
         heading(content,"Settings","Personalise FW Chance.");permissionCard();LinearLayout c=card(content);
         c.addView(text("Appearance",18,TEXT,true));CheckBox red=check(c,"Mustang Red accent",prefs().getBoolean("red",false));red.setOnCheckedChangeListener((b,v)->{prefs().edit().putBoolean("red",v).apply();show("Settings");});
         CheckBox haptic=check(c,"Haptic feedback",prefs().getBoolean("haptics",true));haptic.setOnCheckedChangeListener((b,v)->prefs().edit().putBoolean("haptics",v).apply());
+        LinearLayout sound=card(content);sound.addView(text("Alarm sound",18,TEXT,true));space(sound,8);
+        String[] ringLabels={"30 seconds","1 minute","2 minutes","5 minutes","10 minutes"};int[] ringSeconds={30,60,120,300,600};int selectedRing=2;for(int i=0;i<ringSeconds.length;i++)if(ringSeconds[i]==AlarmSoundService.seconds(this))selectedRing=i;
+        Spinner timeout=choice(sound,"Automatically silence after",ringLabels,selectedRing);timeout.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){prefs().edit().putString("ring.seconds",Integer.toString(ringSeconds[i])).apply();}public void onNothingSelected(android.widget.AdapterView<?> p){}});
+        CheckBox vibration=check(sound,"Vibrate while ringing",prefs().getBoolean("ring.vibrate",true));vibration.setOnCheckedChangeListener((b,v)->prefs().edit().putBoolean("ring.vibrate",v).apply());
+        sound.addView(text("Uses your phone's alarm sound and alarm volume. Keep-ringing mode overrides this timeout for unresolved tasks.",14,MUTED,false));
+        action(sound,"Test ringing alarm",()->{if(!TimerStore.notifications(this)){requestNotifications();return;}if(AlarmSoundService.test(this))error("Test alarm: stops automatically after 15 seconds");else error("Android blocked alarm playback; check system settings");});
+        secondary(sound,"Test in 10 seconds (background)",()->{if(!TimerStore.notifications(this)){requestNotifications();return;}TimerStore.scheduleTest(this);error("Test scheduled. You can close the app now.");});
+        secondary(sound,"Silence all alarms",()->AlarmSoundService.stopAll(this));secondary(sound,"Alarm volume / sound settings",()->startActivity(new Intent(Settings.ACTION_SOUND_SETTINGS)));
         LinearLayout d=card(content);d.addView(text("Alarm reliability",18,TEXT,true));space(d,8);d.addView(text("Exact alarm access: "+(TimerStore.exact(this)?"Allowed":"Not allowed")+"\nNotifications: "+(TimerStore.notifications(this)?"Enabled":"Disabled"),15,TEXT,false));
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nInitial alpha release",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 9",14,MUTED,false));
     }
 }
