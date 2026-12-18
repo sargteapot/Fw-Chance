@@ -204,15 +204,15 @@ public class MainActivity extends Activity {
     private String duration(long ms){long s=Math.max(0,ms/1000),d=s/86400,h=(s/3600)%24,m=(s/60)%60;return (d>0?d+"d ":"")+(h>0?h+"h ":"")+(m>0?m+"m ":"")+(s%60)+"s";}
     private String timerStatus(JSONObject t){
         String state=t.optString("state");long now=System.currentTimeMillis();
-        if(("running".equals(state)||"task".equals(state))&&!TimerStore.inHours(t,now)){
-            String paused="task".equals(state)?"Task paused":"Off hours";
-            return paused+" • Resumes "+nextOpening(t,now);
+        if("task".equals(state)){
+            boolean hidden=t.optBoolean("taskHidden"),active=TimerStore.inHours(t,now);
+            return AlarmPolicy.taskStatus(hidden,active,hidden?"":active?duration(TimerStore.activeRemaining(t,now)):nextOpening(t,now));
         }
+        if("running".equals(state)&&!TimerStore.inHours(t,now))return "Off hours • Resumes "+nextOpening(t,now);
         if("running".equals(state)){
             if(!t.optBoolean("hidden")&&t.optBoolean("runLimited")&&t.optLong("runEnd")>0&&t.optLong("due")>=t.optLong("runEnd"))return "No more alerts before run ends";
             return t.optBoolean("hidden")?"Running • Countdown hidden":"Next alert in "+duration(TimerStore.activeRemaining(t,now))+(t.optBoolean("activeHours")?" active time":"");
         }
-        if("task".equals(state))return "Task in progress • "+duration(TimerStore.activeRemaining(t,now))+" left";
         if("wheel".equals(state))return "Wheel ready • "+t.optString("wheelName")+" • "+t.optInt("spinsLeft")+" spins left";
         if("waiting".equals(state))return "Awaiting acknowledgement • "+t.optString("result");
         if("paused".equals(state))return AlarmPolicy.pausedStatus(t.optBoolean("hidden"),duration(t.optLong("remaining")));
@@ -689,6 +689,8 @@ public class MainActivity extends Activity {
         LinearLayout taskCard=card(content);heading(taskCard,"Completion deadline","");
         CheckBox timedTask=check(taskCard,"Set a time limit",t.optBoolean("timedTask"));
         LinearLayout deadline=col();taskCard.addView(deadline);DurationEditor taskTime=new DurationEditor(deadline,t.optLong("taskMinMs",300000),t.optLong("taskMaxMs",300000));
+        CheckBox taskHidden=check(deadline,"Hide completion countdown",t.optBoolean("taskHidden"));
+        deadline.addView(text("Hide the remaining time and exact deadline in the app and notifications. Tasks still fail automatically when time runs out.",13,MUTED,false));space(deadline,8);
         deadline.addView(text("On timeout, the task is marked failed. If you add consequences below, one is randomly chosen.",14,MUTED,false));space(deadline,10);
         deadline.addView(text("Consequences (optional)",18,TEXT,true));space(deadline,4);deadline.addView(text("Example: (-5-4) candies next round",14,MUTED,false));space(deadline,8);
         EntryEditor consequences=new EntryEditor(deadline,t.optString("consequences"),"consequence",true,false,500);
@@ -731,7 +733,7 @@ public class MainActivity extends Activity {
             if(!TimerStore.notifications(this)){requestNotifications();error("Enable notifications, then press Start again");return;}
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
-            TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",isWheel);TimerStore.put(item,"wheelSpecific",mode==WHEEL_SPECIFIC);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"strictRing",strict.isChecked()&&!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked()));TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
+            TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",isWheel);TimerStore.put(item,"wheelSpecific",mode==WHEEL_SPECIFIC);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"strictRing",strict.isChecked()&&!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked()));TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskHidden",taskHidden.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
             TimerStore.put(item,"runLimited",runLimited.isChecked());TimerStore.put(item,"runMinMs",runTimes[0]);TimerStore.put(item,"runMaxMs",runTimes[1]);
             JSONObject current=TimerStore.find(list,id);
             if(mode==OTHER_TOOL)toolEditor.save(item,current);
@@ -1355,6 +1357,6 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 15",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 16",14,MUTED,false));
     }
 }

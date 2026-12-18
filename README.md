@@ -60,3 +60,7 @@ Use **Load saved list** in Wheel, saved wheel editor, Item picker, Teams, Shuffl
 
 ### Specific wheel timers
 In **What to do**, choose **Use a specific wheel** to pin one saved wheel or one linked collection direction (Add only, Remove only, or Random Add / Remove). The selected wheel is used on every alarm; the timer never substitutes another wheel if its stock is unavailable. A temporarily unavailable linked direction skips the round and can become eligible later; an exhausted finite ordinary wheel still stops the timer. Fixed and random spin counts, quotas, and task completion settings work as before. **Choose a random wheel** retains the multiple-wheel selection controls. Existing timers retain their original random-wheel configuration, and switching to specific mode preselects the existing sole logical wheel if possible.
+
+
+### Hidden completion countdown
+Under **Completion deadline**, enable **Set a time limit** and **Hide completion countdown** if you want the task to expire without showing its remaining time. The option is independent of **Hide reminder countdown**, supports both fixed and random deadlines, and hides the exact deadline in task notifications as well as remaining time in the app. During off hours, the task shows a paused status without revealing the time. The actual deadline and automatic failure/consequence handling are unchanged. Existing timers retain visible task countdowns unless the new option is enabled.

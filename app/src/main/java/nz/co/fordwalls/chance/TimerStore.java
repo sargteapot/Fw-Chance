@@ -278,6 +278,15 @@ final class TimerStore {
         if(!t.optBoolean("muted")){put(t,"muted",true);save(c,list);}
         c.getSystemService(NotificationManager.class).cancel(id,1);notifyAlert(c,t);if(needsAttention(t)&&!inHours(t,System.currentTimeMillis()))restoreNotice(c,id,event);
     }
+    static String alertBody(JSONObject t){
+        String body=t.optString("result");
+        if("task".equals(t.optString("state"))){
+            boolean hidden=t.optBoolean("taskHidden");
+            body=AlarmPolicy.taskNotice(hidden,body,hidden?"":java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))));
+        }
+        if("stopped".equals(t.optString("state"))&&quotaExhausted(t))body+=" • Quota limit reached; timer stopped";
+        return body;
+    }
     private static void postAlert(Context c,JSONObject t,boolean ring,boolean fallback){
         createChannels(c);
         if(!notifications(c)||!inHours(t,System.currentTimeMillis()))return;
@@ -290,8 +299,7 @@ final class TimerStore {
         Intent open=new Intent(c,MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP)
           .setData(Uri.parse(destination));
         PendingIntent go=PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        String body=t.optString("result")+(task?" • Complete by "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(t.optLong("due"))):"");
-        if("stopped".equals(t.optString("state"))&&quotaExhausted(t))body+=" • Quota limit reached; timer stopped";
+        String body=alertBody(t);
         Notification.Builder b=new Notification.Builder(c,channel)
           .setSmallIcon(R.drawable.ic_alarm).setContentTitle(t.optString("name"))
           .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
