@@ -6,8 +6,8 @@ android {
         applicationId = "nz.co.fordwalls.chance"
         minSdk = 26
         targetSdk = 35
-        versionCode = (providers.gradleProperty("fwBuild").orNull ?: "18").toInt()
-        versionName = providers.gradleProperty("fwVersion").orNull ?: "0.1.17-alpha"
+        versionCode = (providers.gradleProperty("fwBuild").orNull ?: "19").toInt()
+        versionName = providers.gradleProperty("fwVersion").orNull ?: "0.1.18-alpha"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes { release { isMinifyEnabled = false } }

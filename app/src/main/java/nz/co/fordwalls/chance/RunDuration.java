@@ -1,8 +1,9 @@
 package nz.co.fordwalls.chance;
 
 import java.util.Random;
+import java.time.*;
 
-/** The overall run is wall-clock time. Off hours still count; manual pause freezes it. */
+/** The overall run is wall-clock time. A duration freezes on pause, a clock endpoint does not. */
 final class RunDuration {
     static final long MAX_MS=30L*86400000L;
     static long draw(long min,long max,Random rng){
@@ -13,6 +14,33 @@ final class RunDuration {
     static long end(long now,long duration){return duration>0?Math.addExact(now,duration):0;}
     static boolean expired(long end,long now){return end>0&&now>=end;}
     static long remaining(long end,long now){return end>0?Math.max(0,end-now):0;}
+    /** Next local clock occurrence, resolved once into an absolute instant. */
+    static long nextClock(long after,int minute,ZoneId zone){
+        if(minute<0||minute>=1440)throw new IllegalArgumentException("Choose a valid clock time");
+        ZonedDateTime local=Instant.ofEpochMilli(after).atZone(zone);
+        LocalTime time=LocalTime.of(minute/60,minute%60);
+        // atZone moves a nonexistent spring-forward time forward; during overlaps,
+        // choose the earliest occurrence still in the future.
+        for(int d=0;d<=2;d++){
+            LocalDateTime target=local.toLocalDate().plusDays(d).atTime(time);
+            java.util.List<ZoneOffset> offsets=zone.getRules().getValidOffsets(target);
+            if(offsets.isEmpty()){
+                long ts=target.atZone(zone).toInstant().toEpochMilli();if(ts>after)return ts;
+            }else for(ZoneOffset offset:offsets){
+                long ts=target.toInstant(offset).toEpochMilli();if(ts>after)return ts;
+            }
+        }
+        throw new IllegalArgumentException("Could not resolve clock time");
+    }
+    /** Ordinary alerts must precede the cutoff; a dedicated final alert may occur at it. */
+    static long nextDue(long now,long min,long max,long end,boolean adaptive,ActiveHours hours,Random rng){
+        if(!adaptive||end<=0)return hours.advance(now,draw(min,max,rng));
+        if(end<=now)return end;
+        long upper=Math.min(max,hours.remaining(now,end-1)/1000*1000);
+        if(upper<min)return end;
+        if(hours.advance(now,upper)>=end)upper-=1000;
+        return upper<min?end:hours.advance(now,draw(min,upper,rng));
+    }
     /** Task completion deadlines are independent; the cutoff prevents starting another round. */
     static long wakeAt(long nextAlert,long end,boolean waitingForNewAlert){
         return waitingForNewAlert&&end>0?Math.min(nextAlert,end):nextAlert;

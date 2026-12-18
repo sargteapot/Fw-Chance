@@ -114,11 +114,31 @@ final class TimerStore {
     static boolean rebaseZone(JSONObject t,long now){
         if(!t.optBoolean("activeHours")||!("running".equals(t.optString("state"))||"task".equals(t.optString("state"))))return false;
         ZoneId zone=ZoneId.systemDefault();String old=t.optString("dueZone",zone.getId());if(old.equals(zone.getId()))return false;
+        if("running".equals(t.optString("state"))&&t.optBoolean("runAdaptive")&&t.optLong("runEnd")>0&&t.optLong("due")>=t.optLong("runEnd")){
+            put(t,"dueZone",zone.getId());put(t,"generation",UUID.randomUUID().toString());return true;
+        }
         long remaining=hours(t,ZoneId.of(old)).remaining(now,t.optLong("due"));
-        put(t,"due",hours(t).advance(now,remaining));put(t,"dueZone",zone.getId());put(t,"generation",UUID.randomUUID().toString());return true;
+        put(t,"due",hours(t).advance(now,remaining));put(t,"dueZone",zone.getId());put(t,"generation",UUID.randomUUID().toString());
+        if("running".equals(t.optString("state")))fitPendingRound(t,now,false);
+        return true;
     }
     static boolean runExpired(JSONObject t,long now){return t.optBoolean("runLimited")&&RunDuration.expired(t.optLong("runEnd"),now);}
-    static long runRemaining(JSONObject t,long now){return "paused".equals(t.optString("state"))?t.optLong("runRemaining"):RunDuration.remaining(t.optLong("runEnd"),now);}
+    static boolean clockEnd(JSONObject t){return t.optBoolean("runLimited")&&t.optBoolean("runClockEnd");}
+    static long runRemaining(JSONObject t,long now){return "paused".equals(t.optString("state"))&&!clockEnd(t)?t.optLong("runRemaining"):RunDuration.remaining(t.optLong("runEnd"),now);}
+    static boolean cutoffState(JSONObject t){return "running".equals(t.optString("state"))||("paused".equals(t.optString("state"))&&clockEnd(t));}
+    static boolean finalEligible(JSONObject t,long now){
+        long end=t.optLong("runEnd");
+        return "running".equals(t.optString("state"))&&runExpired(t,now)&&t.optBoolean("runFinalAlert")&&!t.optBoolean("runFinalFired")&&inHours(t,end)&&inHours(t,now);
+    }
+    static boolean claimFinal(JSONObject t,long now){
+        if(!finalEligible(t,now))return false;
+        put(t,"runFinalFired",true);put(t,"runEnded",true);return true;
+    }
+    static void nextRound(JSONObject t,long now,Random rng){
+        put(t,"state","running");
+        long due=RunDuration.nextDue(now,t.optLong("minMs"),t.optLong("maxMs"),t.optBoolean("runLimited")?t.optLong("runEnd"):0,t.optBoolean("runAdaptive"),hours(t),rng);
+        put(t,"due",due);put(t,"dueZone",ZoneId.systemDefault().getId());put(t,"generation",UUID.randomUUID().toString());
+    }
     static boolean finiteWheelExhausted(JSONObject t,JSONArray records){return t.optBoolean("wheelMode")&&WheelStore.allSelectedFiniteExhausted(records,t.optJSONArray("wheels"));}
     static boolean finiteWheelExhausted(Context c,JSONObject t){return finiteWheelExhausted(t,WheelStore.read(c));}
     static void endToolRun(JSONObject t){stopRunning(t);put(t,"toolEnded",true);put(t,"snoozed",false);}
@@ -133,37 +153,130 @@ final class TimerStore {
         if(changed)save(c,list);
     }
     static void startRun(JSONObject t,long now){
-        long limit=t.optBoolean("runLimited")?RunDuration.draw(t.optLong("runMinMs"),t.optLong("runMaxMs"),Chance.RNG):0;
-        put(t,"runEnd",RunDuration.end(now,limit));put(t,"runRemaining",0);put(t,"runEnded",false);put(t,"wheelEnded",false);put(t,"toolEnded",false);
-        put(t,"snoozed",false);put(t,"state","running");setDue(t,now,duration(t));
+        put(t,"runRemaining",0);put(t,"runEnded",false);put(t,"wheelEnded",false);put(t,"toolEnded",false);put(t,"runFinalFired",false);
+        put(t,"snoozed",false);put(t,"pauseCutoff",false);put(t,"runEnd",0);put(t,"startAt",0);
+        if(t.optBoolean("scheduledStart")){
+            long start=RunDuration.nextClock(now,t.optInt("startMinute",420),ZoneId.systemDefault());
+            put(t,"startAt",start);put(t,"state","scheduled");put(t,"due",start);put(t,"generation",UUID.randomUUID().toString());
+        }else beginRun(t,now);
+    }
+    static void beginRun(JSONObject t,long start){
+        long end=clockEnd(t)?RunDuration.nextClock(start,t.optInt("endMinute",1080),ZoneId.systemDefault()):
+            t.optBoolean("runLimited")?RunDuration.end(start,RunDuration.draw(t.optLong("runMinMs"),t.optLong("runMaxMs"),Chance.RNG)):0;
+        put(t,"runEnd",end);put(t,"startAt",0);nextRound(t,start,Chance.RNG);
+    }
+    static boolean activateScheduled(JSONObject t,long now){
+        if(!"scheduled".equals(t.optString("state"))||t.optLong("startAt")>now)return false;
+        beginRun(t,t.optLong("startAt",now));return true;
+    }
+    static void pauseRun(JSONObject t,long now){
+        put(t,"pauseCutoff",cutoffPlaceholder(t));
+        put(t,"remaining","running".equals(t.optString("state"))?Math.max(1000,activeRemaining(t,now)):duration(t));
+        put(t,"runRemaining",runRemaining(t,now));if(!clockEnd(t))put(t,"runEnd",0);
+        put(t,"state","paused");put(t,"generation",UUID.randomUUID().toString());
     }
     static void resumeRun(JSONObject t,long now){
         if(t.optBoolean("runLimited")){
-            long remaining=t.optLong("runRemaining");
+            long remaining=runRemaining(t,now);
             if(remaining<=0){endRun(t);return;}
-            put(t,"runEnd",RunDuration.end(now,remaining));
+            if(!clockEnd(t))put(t,"runEnd",RunDuration.end(now,remaining));
         }
         put(t,"runRemaining",0);put(t,"state","running");setDue(t,now,t.optLong("remaining",1000));
+        fitPendingRound(t,now,t.optBoolean("pauseCutoff"));put(t,"pauseCutoff",false);
+    }
+    private static boolean cutoffPlaceholder(JSONObject t){return t.optBoolean("runLimited")&&t.optBoolean("runAdaptive")&&t.optLong("runEnd")>0&&t.optLong("due")>=t.optLong("runEnd")&&!t.optBoolean("snoozed");}
+    static void fitPendingRound(JSONObject t,long now,boolean wasPlaceholder){
+        if(!"running".equals(t.optString("state"))||t.optBoolean("snoozed"))return;
+        if(runExpired(t,now))return;
+        if(wasPlaceholder||cutoffPlaceholder(t))nextRound(t,now,Chance.RNG);
+    }
+    static boolean liveRun(JSONObject t){return !"stopped".equals(t.optString("state","stopped"));}
+    static boolean editableRun(JSONObject t){return !needsAttention(t)&&!"wheel".equals(t.optString("state"))&&!"task".equals(t.optString("state"))&&!"waiting".equals(t.optString("state"));}
+    private static boolean sameEndSettings(JSONObject a,JSONObject b){
+        if(a.optBoolean("runLimited")!=b.optBoolean("runLimited"))return false;
+        if(!a.optBoolean("runLimited"))return true;
+        if(clockEnd(a)!=clockEnd(b))return false;
+        if(clockEnd(a))return a.optInt("endMinute",1080)==b.optInt("endMinute",1080);
+        return a.optLong("runMinMs")==b.optLong("runMinMs")&&a.optLong("runMaxMs")==b.optLong("runMaxMs");
+    }
+    private static boolean sameHours(JSONObject a,JSONObject b){
+        if(a.optBoolean("activeHours")!=b.optBoolean("activeHours"))return false;
+        return !a.optBoolean("activeHours")||(a.optInt("activeFrom",360)==b.optInt("activeFrom",360)&&a.optInt("activeTo",1080)==b.optInt("activeTo",1080)&&a.optInt("activeDays",127)==b.optInt("activeDays",127));
+    }
+    /** Edits keep the current event, drawn interval and persisted run cutoff. */
+    static void applyEdit(JSONObject current,JSONObject item,long now,JSONArray records){
+        if(!editableRun(current))throw new IllegalArgumentException("Finish the current alarm or task before editing this timer");
+        for(String key:new String[]{"state","due","dueZone","remaining","generation","runEnd","runRemaining","runEnded","runFinalFired","pauseCutoff","startAt","wheelEnded","toolEnded","snoozed","result","event","muted","failureNotice","successNotice","lastAlarmAt","lastOutcome","lastTask","lastConsequence","lastOutcomeStatus","lastTaskEvent","lastOutcomeEvent","lastOutcomeAt"})
+            if(current.has(key))put(item,key,current.opt(key));
+        String state=current.optString("state","stopped");
+        if(liveRun(current)){put(item,"hidden",current.optBoolean("hidden",true));put(item,"taskHidden",current.optBoolean("taskHidden"));}
+        if("stopped".equals(state)){
+            stopRunning(item);
+            // Keep completed-run markers until Start; an old final alarm cannot become snoozable.
+            if(!finiteWheelExhausted(item,records))put(item,"wheelEnded",false);
+            if(!TimerTool.exhausted(item))put(item,"toolEnded",false);
+            return;
+        }
+        if("scheduled".equals(state)){
+            if(!item.optBoolean("scheduledStart"))beginRun(item,now);
+            else if(item.optInt("startMinute",420)!=current.optInt("startMinute",420))startRun(item,now);
+        }else {
+            boolean endChanged=!sameEndSettings(current,item),hoursChanged=!sameHours(current,item);
+            boolean wasPlaceholder=cutoffPlaceholder(current);
+            if(endChanged){
+                if(!item.optBoolean("runLimited")){put(item,"runEnd",0);put(item,"runRemaining",0);}
+                else if(clockEnd(item)){put(item,"runEnd",RunDuration.nextClock(now,item.optInt("endMinute",1080),ZoneId.systemDefault()));put(item,"runRemaining",0);}
+                else {
+                    long total=RunDuration.draw(item.optLong("runMinMs"),item.optLong("runMaxMs"),Chance.RNG);
+                    if("paused".equals(state)){put(item,"runEnd",0);put(item,"runRemaining",total);}
+                    else {put(item,"runEnd",RunDuration.end(now,total));put(item,"runRemaining",0);}
+                }
+            }
+            if("running".equals(state)){
+                if(hoursChanged)setDue(item,now,Math.max(1000,activeRemaining(current,now)));
+                boolean adaptiveChanged=current.optBoolean("runAdaptive")!=item.optBoolean("runAdaptive");
+                if(endChanged||hoursChanged||adaptiveChanged)fitPendingRound(item,now,wasPlaceholder);
+            }
+        }
+        if(quotaExhausted(item))stopRunning(item);
+        else if(finiteWheelExhausted(item,records))endWheelRun(item);
+        else if(TimerTool.exhausted(item))endToolRun(item);
+        put(item,"generation",UUID.randomUUID().toString());
     }
     static void endRun(JSONObject t){stopRunning(t);put(t,"runEnded",true);put(t,"snoozed",false);}
-    static boolean expireRunning(Context c,JSONObject t,long now){
-        if(!"running".equals(t.optString("state"))||!runExpired(t,now))return false;
-        cancel(c,t);endRun(t);
+    /** Central cutoff handler used by alarm delivery, restore and the foreground ticker. */
+    static boolean expireRunning(Context c,ArrayList<JSONObject> list,JSONObject t,long now){
+        if(!cutoffState(t)||!runExpired(t,now))return false;
+        cancel(c,t);
+        if(claimFinal(t,now)){
+            // Same configured action and limits as an ordinary alarm, never another repeat.
+            deliverRound(c,list,t,now);return true;
+        }
+        endRun(t);
         // A finished task's outcome remains available to acknowledge; don't erase its notification.
         if(!t.optBoolean("failureNotice")&&!t.optBoolean("successNotice"))clearEvent(c,t);
         else AlarmSoundService.stop(c,t.optString("id"));
         return true;
     }
-    static void expireDueRuns(Context c,List<JSONObject> list,long now){
-        boolean changed=false;for(JSONObject t:list)if(expireRunning(c,t,now))changed=true;
+    static void expireDueRuns(Context c,ArrayList<JSONObject> list,long now){
+        boolean changed=false;for(JSONObject t:list){
+            boolean started=activateScheduled(t,now);
+            if(expireRunning(c,list,t,now))changed=true;
+            else if(started){changed=true;schedule(c,t);}
+        }
         if(changed)save(c,list);
     }
     static void schedule(Context c,JSONObject t){
-        if(!"running".equals(t.optString("state"))&&!"task".equals(t.optString("state")))return;
+        String state=t.optString("state");boolean scheduled="scheduled".equals(state),pausedClock="paused".equals(state)&&clockEnd(t);
+        if(!scheduled&&!pausedClock&&!"running".equals(state)&&!"task".equals(state))return;
         AlarmManager m=c.getSystemService(AlarmManager.class);PendingIntent p=pending(c,t);
         long now=System.currentTimeMillis();
-        long next=hours(t).nextActive(Math.max(now+1000,t.optLong("due")));
-        long due=Math.max(now+1000,RunDuration.wakeAt(next,t.optBoolean("runLimited")?t.optLong("runEnd"):0,"running".equals(t.optString("state"))));
+        long due;
+        if(scheduled||pausedClock)due=Math.max(now+1000,t.optLong(scheduled?"startAt":"runEnd"));
+        else {
+            long next=hours(t).nextActive(Math.max(now+1000,t.optLong("due")));
+            due=Math.max(now+1000,RunDuration.wakeAt(next,t.optBoolean("runLimited")?t.optLong("runEnd"):0,"running".equals(state)));
+        }
         try{if(exact(c)){m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);return;}}catch(SecurityException ignored){}
         m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,p);
     }
@@ -177,14 +290,20 @@ final class TimerStore {
     static void restore(Context c,boolean boot){
         ArrayList<JSONObject> list=timers(c);boolean changed=false;long now=System.currentTimeMillis();
         JSONArray wheels=WheelStore.read(c);
-        for(JSONObject t:list){if(expireRunning(c,t,now)||stopDepletedRunning(c,t,wheels))changed=true;else if(rebaseZone(t,now))changed=true;}
+        Set<String> delivered=new HashSet<>();
+        for(JSONObject t:list){
+            if(activateScheduled(t,now))changed=true;
+            boolean wasFinal=t.optBoolean("runFinalFired");
+            if(expireRunning(c,list,t,now)||stopDepletedRunning(c,t,wheels))changed=true;else if(rebaseZone(t,now))changed=true;
+            if(!wasFinal&&t.optBoolean("runFinalFired"))delivered.add(t.optString("id"));
+        }
         if(changed)save(c,list);
         Set<String> visible=new HashSet<>();
         for(android.service.notification.StatusBarNotification n:c.getSystemService(NotificationManager.class).getActiveNotifications())if(n.getTag()!=null)visible.add(n.getTag());
         for(JSONObject t:list){
             schedule(c,t);
             // Boot, app update, permission grant or a dismissed pending notification.
-            if(needsAttention(t)&&(boot||!visible.contains(t.optString("id"))))restoreNotice(c,t.optString("id"),t.optString("event"));
+            if(!delivered.contains(t.optString("id"))&&needsAttention(t)&&(boot||!visible.contains(t.optString("id"))))restoreNotice(c,t.optString("id"),t.optString("event"));
         }
     }
     static void createChannels(Context c){
@@ -216,13 +335,13 @@ final class TimerStore {
         }catch(IllegalArgumentException e){return true;}
     }
     static void stopRunning(JSONObject t){
-        put(t,"state","stopped");put(t,"due",0);put(t,"runRemaining",0);put(t,"generation",UUID.randomUUID().toString());
+        put(t,"state","stopped");put(t,"due",0);put(t,"startAt",0);put(t,"runRemaining",0);put(t,"generation",UUID.randomUUID().toString());
     }
     static void repeatOrStop(JSONObject t,JSONArray records){
-        if(runExpired(t,System.currentTimeMillis()))endRun(t);
+        if(t.optBoolean("runFinalFired")||runExpired(t,System.currentTimeMillis()))endRun(t);
         else if(finiteWheelExhausted(t,records))endWheelRun(t);
         else if(TimerTool.exhausted(t))endToolRun(t);
-        else if(t.optBoolean("repeat",true)&&!quotaExhausted(t))setRunning(t,duration(t));else stopRunning(t);
+        else if(t.optBoolean("repeat",true)&&!quotaExhausted(t))nextRound(t,System.currentTimeMillis(),Chance.RNG);else stopRunning(t);
     }
     static String expandLimited(JSONObject t,String value){
         if(!Templates.hasTracked(value)&&!Templates.hasQuota(value))return Templates.safeExpand(value);
@@ -343,10 +462,11 @@ final class TimerStore {
     static void fire(Context c,String id,String generation){
         ArrayList<JSONObject> list=timers(c);JSONObject t=find(list,id);
         if(t==null||generation==null||!generation.equals(t.optString("generation")))return;
-        String state=t.optString("state");
-        if(!"running".equals(state)&&!"task".equals(state))return;
         long now=System.currentTimeMillis();
-        if(expireRunning(c,t,now)){save(c,list);return;}
+        if(activateScheduled(t,now)){save(c,list);}
+        if(expireRunning(c,list,t,now)){save(c,list);return;}
+        String state=t.optString("state");
+        if(!"running".equals(state)&&!"task".equals(state)){schedule(c,t);return;}
         if(rebaseZone(t,now)){save(c,list);schedule(c,t);return;}
         if(!inHours(t,now)){
             // Android can deliver a delayed alarm after the active window closes.
@@ -356,6 +476,10 @@ final class TimerStore {
         }
         if(t.optLong("due")>now){schedule(c,t);return;}
         if("task".equals(state)){finishTask(c,list,t,false);return;}
+        deliverRound(c,list,t,now);
+    }
+    static void deliverRound(Context c,ArrayList<JSONObject> list,JSONObject t,long now){
+        String id=t.optString("id");
         if(stopDepletedRunning(c,t,WheelStore.read(c))){save(c,list);return;}
         if(!t.optBoolean("snoozed")&&TimerTool.exhausted(t)){endToolRun(t);save(c,list);return;}
         if(!t.optBoolean("snoozed")&&quotaExhausted(t)){stopRunning(t);save(c,list);return;}
@@ -414,7 +538,7 @@ final class TimerStore {
         ArrayList<JSONObject> list=timers(c);JSONObject t=find(list,id);
         if(t==null || command==null || (event!=null && (!event.equals(t.optString("event"))||event.isEmpty())))return;
         long now=System.currentTimeMillis();
-        if(expireRunning(c,t,now)){save(c,list);if(!"delete".equals(command)&&!"stop".equals(command)&&!"resume".equals(command))return;}
+        if(!"delete".equals(command)&&!"stop".equals(command)&&expireRunning(c,list,t,now)){save(c,list);return;}
         String state=t.optString("state");
         if("silence".equals(command)){AlarmSoundService.stop(c,id);muteEvent(c,id,t.optString("event"));return;}
         if("task".equals(state) && ("done".equals(command)||"fail".equals(command))){
@@ -441,9 +565,8 @@ final class TimerStore {
                 if(t.optBoolean("runEnded")||t.optBoolean("wheelEnded")||t.optBoolean("toolEnded")||runExpired(t,now))return;
                 cancel(c,t);put(t,"snoozed",true);setRunning(t,300000);clearEvent(c,t);break;
             case "pause":
-                cancel(c,t);put(t,"remaining","running".equals(state)?Math.max(1000,activeRemaining(t,System.currentTimeMillis())):duration(t));
-                put(t,"runRemaining",runRemaining(t,now));put(t,"runEnd",0);
-                put(t,"state","paused");clearEvent(c,t);break;
+                if(!"running".equals(state))return;
+                cancel(c,t);pauseRun(t,now);clearEvent(c,t);break;
             case "resetTool":
                 if(!TimerTool.finite(t)||needsAttention(t)||quotaExhausted(t))return;
                 cancel(c,t);clearEvent(c,t);TimerTool.reset(t);
@@ -452,6 +575,9 @@ final class TimerStore {
                 if(!t.optBoolean("quota")||needsAttention(t))return;
                 cancel(c,t);clearEvent(c,t);put(t,"quotaUsed",0);put(t,"snoozed",false);
                 if(quotaExhausted(t))stopRunning(t);else if(finiteWheelExhausted(c,t))endWheelRun(t);else if(TimerTool.exhausted(t))endToolRun(t);else startRun(t,now);break;
+            case "startNow":
+                if(!"scheduled".equals(state))return;
+                cancel(c,t);beginRun(t,now);break;
             case "resume":
                 if(!"paused".equals(state)&&!"stopped".equals(state))return;
                 if(quotaExhausted(t))return;
@@ -459,7 +585,7 @@ final class TimerStore {
                 if(TimerTool.exhausted(t)){endToolRun(t);break;}
                 if("paused".equals(state))resumeRun(t,now);else startRun(t,now);break;
             case "stop":
-                cancel(c,t);stopRunning(t);put(t,"runEnd",0);put(t,"runEnded",false);put(t,"wheelEnded",false);put(t,"toolEnded",false);put(t,"snoozed",false);clearEvent(c,t);break;
+                cancel(c,t);stopRunning(t);put(t,"runEnd",0);put(t,"runFinalFired",false);put(t,"runEnded",false);put(t,"wheelEnded",false);put(t,"toolEnded",false);put(t,"snoozed",false);clearEvent(c,t);break;
             case "delete":
                 cancel(c,t);clearEvent(c,t);list.remove(t);break;
             default:return;

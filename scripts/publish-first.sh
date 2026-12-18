@@ -25,9 +25,9 @@ case "$event" in
 esac
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 gh run download "$run" -R "$repo" -n FW-Chance-signed-candidate -D "$tmp"
-test -s "$tmp/FW-Chance-18.apk"
+test -s "$tmp/FW-Chance-19.apk"
 commit="$(gh run view "$run" -R "$repo" --json headSha --jq .headSha)"
-gh release create v0.1.17-alpha "$tmp/FW-Chance-18.apk" -R "$repo" --target "$commit" --prerelease --title "FW Chance 0.1.17-alpha" --notes "Random integer ranges in winning wheel labels."
+gh release create v0.1.18-alpha "$tmp/FW-Chance-19.apk" -R "$repo" --target "$commit" --prerelease --title "FW Chance 0.1.18-alpha" --notes "Scheduled start/end, adaptive intervals, optional final alarm and non-restarting timer edits."
 # The marker is enabled only after the public release exists. Hub independently verifies APK details.
 gh api "repos/$repo/contents/fw-app.json" > "$tmp/marker-response.json"
 python3 - "$tmp/marker-response.json" "$expected" > "$tmp/marker-update.json" <<'PY'
