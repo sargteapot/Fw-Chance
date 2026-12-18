@@ -54,4 +54,22 @@ public class WheelModelTest {
     @Test(expected=IllegalArgumentException.class) public void cannotOverAdd(){new WheelModel.Item("Blue",3,3).move(true);}
     @Test(expected=IllegalArgumentException.class) public void cannotOverRemove(){new WheelModel.Item("Blue",3,0).move(false);}
     @Test public void emptyOptionsAreIneligible(){assertFalse(WheelModel.collection(Arrays.asList(new WheelModel.Item("Blue",3,3)),true).ready());assertFalse(WheelModel.regular("Blue | 0").ready());}
+    @Test public void removedOptionsKeepGeometryButCannotWin(){
+        Set<Integer> removed=new HashSet<>(Arrays.asList(0,2));WheelModel.Options o=WheelModel.regular("Blue | 3\nRed | 1\nGreen | 2",removed);
+        assertEquals(Arrays.asList("Blue","Red","Green"),o.displayNames);assertEquals(Arrays.asList(3.0,1.0,2.0),o.displayWeights);
+        assertEquals(Arrays.asList(false,true,false),o.selectable);assertEquals(Arrays.asList("Red"),o.names);
+        for(int i=0;i<50;i++)assertEquals(0,o.winner(new Random(i)));
+        assertEquals(150.0,o.winnerRotation(0),0.00001);assertEquals("0,2",WheelModel.encodeRemoved(removed));assertEquals(removed,WheelModel.decodeRemoved("0,2"));
+        WheelModel.Options restored=WheelModel.regular("Blue | 3\nRed | 1\nGreen | 2",Collections.emptySet());assertEquals(Arrays.asList(3.0,1.0,2.0),restored.weights);
+    }
+    @Test public void greyZeroAndDepletedStockStayVisible(){
+        WheelModel.Options regular=WheelModel.regular("Blue | 1\nRed | 0");assertEquals(Arrays.asList(true,false),regular.selectable);assertEquals(1,regular.inactive());
+        ArrayList<WheelModel.Item> items=new ArrayList<>(Arrays.asList(new WheelModel.Item("Blue",3,3),new WheelModel.Item("Green",1,0)));
+        WheelModel.Options add=WheelModel.collection(items,true);assertEquals(Arrays.asList("Blue","Green"),add.displayNames);assertEquals(Arrays.asList(false,true),add.selectable);
+        items.set(0,items.get(0).move(false));assertEquals(Arrays.asList(true,true),WheelModel.collection(items,true).selectable);
+    }
+    @Test public void fullyRemovedWheelRemainsVisibleButCannotSpin(){
+        WheelModel.Options o=WheelModel.regular("One\nTwo",new HashSet<>(Arrays.asList(0,1)));
+        assertFalse(o.ready());assertEquals(2,o.inactive());assertEquals(Arrays.asList(false,false),o.selectable);
+    }
 }
