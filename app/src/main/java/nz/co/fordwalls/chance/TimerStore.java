@@ -368,7 +368,7 @@ final class TimerStore {
             }
             int count=WheelModel.roundCount(t.optInt("spinMin",1),t.optInt("spinMax",1),w.availableSpins(),t.optBoolean("quota")?t.optLong("quotaMax")-t.optLong("quotaUsed"):WheelModel.MAX,!t.optBoolean("quota")||t.optBoolean("quotaPartial",true),Chance.RNG);
             if(count==0){stopRunning(t);save(c,list);return;}
-            put(t,"pendingWheel",w.id);put(t,"wheelName",w.name);put(t,"spinsLeft",count);put(t,"spinResults","");put(t,"state","wheel");put(t,"due",0);
+            put(t,"pendingWheel",w.id);put(t,"wheelName",w.name);put(t,"spinsLeft",count);put(t,"spinResults","");put(t,"spinNames",new JSONArray());put(t,"state","wheel");put(t,"due",0);
             put(t,"result","Spin "+w.name+" • "+count+" remaining");put(t,"event",UUID.randomUUID().toString());
             put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",false);put(t,"lastAlarmAt",now);
             save(c,list);ringAlert(c,t);return;
@@ -399,10 +399,10 @@ final class TimerStore {
         if(t.optBoolean("quota"))put(t,"quotaUsed",t.optLong("quotaUsed")+1);
         int left=t.optInt("spinsLeft")-1;
         boolean keepRing=t.optBoolean("strictRing")&&!t.optBoolean("muted")&&!t.optBoolean("silent");
-        String results=t.optString("spinResults");results+=(results.isEmpty()?"":"\n")+spin.result;put(t,"spinResults",results);
+        WheelRoundSummary.record(t,spin);String results=t.optString("spinResults");results+=(results.isEmpty()?"":"\n")+spin.result;put(t,"spinResults",results);
         if(left>0&&w.options().ready()&&(!t.optBoolean("quota")||t.optLong("quotaUsed")<t.optLong("quotaMax"))){
             put(t,"spinsLeft",left);put(t,"muted",!keepRing);put(t,"result","Spin "+w.name+" • "+left+" remaining");
-        }else beginResult(t,w.name+"\n"+results+(left>0?"\nNo more eligible spins":""),!keepRing,records);
+        }else beginResult(t,WheelRoundSummary.finish(t,records),!keepRing,records);
         JSONArray timers=new JSONArray();for(JSONObject timer:list)timers.put(timer);
         if(!prefs(c).edit().putString("timers",timers.toString()).putString(WheelStore.KEY,records.toString()).commit())throw new IllegalStateException("Could not save spin");
         reconcileWheelStops(c,records);
@@ -427,7 +427,7 @@ final class TimerStore {
                 String results=t.optString("spinResults");
                 boolean keepRing=t.optBoolean("strictRing")&&!t.optBoolean("muted")&&!t.optBoolean("silent");
                 if(!keepRing||results.isEmpty())AlarmSoundService.stop(c,id);cancelNotice(c,t);
-                if(!results.isEmpty()){beginResult(t,t.optString("wheelName")+"\n"+results+"\nRound ended early",!keepRing,WheelStore.read(c));save(c,list);schedule(c,t);c.getSystemService(NotificationManager.class).cancel(id,1);if(keepRing&&needsAttention(t))ringAlert(c,t);else notifyAlert(c,t);return;}
+                if(!results.isEmpty()){JSONArray records=WheelStore.read(c);beginResult(t,WheelRoundSummary.finish(t,records),!keepRing,records);save(c,list);schedule(c,t);c.getSystemService(NotificationManager.class).cancel(id,1);if(keepRing&&needsAttention(t))ringAlert(c,t);else notifyAlert(c,t);return;}
                 String skipped="Wheel round skipped: "+t.optString("wheelName");put(t,"result",skipped);clearEvent(c,t);repeatOrStop(t,WheelStore.read(c));save(c,list);schedule(c,t);history(c,t.optString("name"),skipped);return;
             }
             if(!"stop".equals(command)&&!"delete".equals(command))return;

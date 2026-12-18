@@ -64,3 +64,7 @@ In **What to do**, choose **Use a specific wheel** to pin one saved wheel or one
 
 ### Hidden completion countdown
 Under **Completion deadline**, enable **Set a time limit** and **Hide completion countdown** if you want the task to expire without showing its remaining time. The option is independent of **Hide reminder countdown**, supports both fixed and random deadlines, and hides the exact deadline in task notifications as well as remaining time in the app. During off hours, the task shows a paused status without revealing the time. The actual deadline and automatic failure/consequence handling are unchanged. Existing timers retain visible task countdowns unless the new option is enabled.
+
+
+### Compact wheel task results
+After the last spin or an early Finish round, the task shows the wheel name, a compact list of each winning item (repeated names grouped with their count), and the total spins added, removed or selected. Linked collections show the final aggregate stock totals once beneath the list, not a stock report after every item. The final summary is persisted together with the completion deadline and used for the task outcome and notification. Detailed single-spin records remain in History. Existing unfinished wheel rounds recover their previously spun labels on upgrade.
