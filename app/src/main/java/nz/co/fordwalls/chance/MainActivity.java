@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     private void openTask(String id,String event){taskId=id;taskEvent=event;seenAlarmEvent=event;show("Task");}
     private void openOutcome(String id){taskId=id;JSONObject t=TimerStore.find(TimerStore.timers(this),id);if(t!=null)seenAlarmEvent=t.optString("lastOutcomeEvent");show("Outcome");}
     private void openAlarmWheel(String id,String event){alarmTimerId=id;alarmEvent=event;seenAlarmEvent=event;show("Alarm wheel");}
-    @Override protected void onResume(){super.onResume();visible=true;TimerStore.restore(this,false);if(!maybeFocusAlarm(TimerStore.timers(this),true)&&("Timers".equals(screen)||"Settings".equals(screen)))show(screen);handler.removeCallbacks(ticker);handler.post(ticker);}
+    @Override protected void onResume(){super.onResume();visible=true;TimerStore.restore(this,false);if(!maybeFocusAlarm(TimerStore.timers(this),true)&&("Timers".equals(screen)||"Settings".equals(screen)||"Saved wheels".equals(screen)||"Saved spin".equals(screen)))show(screen);handler.removeCallbacks(ticker);handler.post(ticker);}
     @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);super.onPause();}
     @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
@@ -589,11 +589,11 @@ public class MainActivity extends Activity {
             pickMode=choice(pickerPanel,"Selection mode",new String[]{"Equal chance","Weighted chance","Stock quantities"},t.optInt("toolPickMode",0));
             picker=new PickerEditor(pickerPanel,pickerItems(t.optJSONArray("toolItems")),pickMode.getSelectedItemPosition());picker.changed=()->pickerTouched[0]=true;
             unique=check(pickerPanel,"Without replacement within each pick",t.optBoolean("toolUnique",true));
-            secondary(pickerPanel,"Load saved picker list",()->{JSONObject lists=pickerLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved picker lists");return;}new AlertDialog.Builder(MainActivity.this).setTitle("Copy saved list into timer").setItems(keys.toArray(new String[0]),(d,w)->{JSONObject savedList=lists.optJSONObject(keys.get(w));if(savedList!=null){int m=savedList.optInt("mode");pickMode.setSelection(m);picker.mode=m;picker.replace(pickerItems(savedList.optJSONArray("items")));unique.setVisibility(m==Picker.STOCK?View.GONE:View.VISIBLE);}}).setNegativeButton("Cancel",null).show();});
+            secondary(pickerPanel,"Load saved list",()->chooseReusableList(source->{source.validateSize(Picker.MAX_ITEMS);picker.mode=source.mode;picker.replace(source.items);pickMode.setSelection(source.mode);unique.setVisibility(source.mode==Picker.STOCK?View.GONE:View.VISIBLE);}));
             secondary(pickerPanel,"Restock all items",()->{List<Picker.Item> reset=new ArrayList<>();for(Picker.Item i:picker.items)reset.add(i.reset());picker.replace(reset);});
             pickerPanel.addView(text("The timer keeps its own stock and weights. Changes do not affect the saved picker list.",13,MUTED,false));
             listPanel=col();p.addView(listPanel);entries=new EntryEditor(listPanel,t.optString("toolList"),"item",false,false,500);
-            secondary(listPanel,"Load saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists");return;}new AlertDialog.Builder(MainActivity.this).setTitle("Copy list into timer").setItems(keys.toArray(new String[0]),(d,w)->entries.set(lists.optString(keys.get(w)))).setNegativeButton("Cancel",null).show();});
+            secondary(listPanel,"Load saved list",()->loadReusableEntries(entries));
             Runnable visibility=()->{int k=type.getSelectedItemPosition();countPanel.setVisibility(k==4?View.GONE:View.VISIBLE);dicePanel.setVisibility(k==0?View.VISIBLE:View.GONE);cardPanel.setVisibility(k==1?View.VISIBLE:View.GONE);pickerPanel.setVisibility(k==2?View.VISIBLE:View.GONE);listPanel.setVisibility(k==4||k==5?View.VISIBLE:View.GONE);resetDeck.setVisibility(freshDeck.isChecked()?View.GONE:View.VISIBLE);};
             type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int pos,long id){visibility.run();}public void onNothingSelected(AdapterView<?> a){}});
             pickMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int pos,long id){if(picker.mode!=pos)picker.switchMode(pos);unique.setVisibility(pos==Picker.STOCK?View.GONE:View.VISIBLE);}public void onNothingSelected(AdapterView<?> a){}});
@@ -898,6 +898,7 @@ public class MainActivity extends Activity {
         c.addView(text("Editing the options resets their removed state.",13,MUTED,false));
         CheckBox remove=check(c,"Remove winner after spin",Boolean.parseBoolean(saved("wheel.remove","false")));
         Button save=button("Save this wheel",false,()->nameDraftWheel(entries.raw(),remove.isChecked(),new HashSet<>(removed)));c.addView(save);
+        Button load=button("Load saved list",false,()->loadReusableEntries(entries));space(c,6);c.addView(load);
         WheelView wheel=new WheelView();c.addView(wheel,new LinearLayout.LayoutParams(-1,dp(270)));
         TextView status=text("",14,MUTED,true);status.setGravity(Gravity.CENTER);c.addView(status);
         TextView outcome=resultBox(c);Button spin=button("Spin",true,()->{});space(c,10);c.addView(spin);
@@ -913,8 +914,8 @@ public class MainActivity extends Activity {
             WheelModel.Options options=WheelModel.regular(entries.raw(),removed);int winner=options.winner(Chance.RNG);String value=options.names.get(winner);
             // Save the removed option and result before animation; closing cannot reroll it.
             if(remove.isChecked())removed.add(options.indices.get(winner));persist.run();TimerStore.history(this,"Wheel",value);
-            busy[0]=true;spin.setEnabled(false);reset.setEnabled(false);remove.setEnabled(false);save.setEnabled(false);entries.setEnabled(false);
-            animateSpin(wheel,new WheelStore.Spin(value,options,winner),()->{outcome.setText(value);if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);entries.setEnabled(true);refresh.run();});
+            busy[0]=true;spin.setEnabled(false);reset.setEnabled(false);remove.setEnabled(false);save.setEnabled(false);load.setEnabled(false);entries.setEnabled(false);
+            animateSpin(wheel,new WheelStore.Spin(value,options,winner),()->{outcome.setText(value);if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);load.setEnabled(true);entries.setEnabled(true);refresh.run();});
         }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}});
     }
     private void nameDraftWheel(String raw,boolean removeWinner,Set<Integer> removed){
@@ -930,9 +931,11 @@ public class MainActivity extends Activity {
         for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r==null)continue;boolean linked=r.optBoolean("collection");LinearLayout c=card(content);
             c.addView(text(r.optString("name"),20,TEXT,true));space(c,5);
             if(linked){
-                List<WheelModel.Item> items=WheelStore.items(r);long owned=0,total=0;for(WheelModel.Item item:items){owned+=item.owned;total+=item.total;}
-                c.addView(text(owned+" owned • "+(total-owned)+" available to add",14,MUTED,false));
-                for(WheelModel.Item item:items)c.addView(text(item.name+"  •  "+item.owned+" / "+item.total,14,TEXT,false));
+                List<WheelModel.Item> items=WheelStore.items(r);
+                c.addView(text(WheelModel.stockSummary(items),14,accent,true));
+                c.addView(text(collectionMode(r),13,MUTED,false));
+                for(WheelModel.Item item:items.subList(0,Math.min(4,items.size())))c.addView(text(item.name+"  •  "+WheelModel.stockText(item),14,TEXT,false));
+                secondary(c,"View stock ("+items.size()+")",()->showCollectionStock(r.optString("id")));
                 LinearLayout pair=row();space(c,8);c.addView(pair);
                 for(boolean add:new boolean[]{true,false}){WheelStore.Choice w=new WheelStore.Choice(r,add);Button b=button(add?"Open Add":"Open Remove",true,()->{savedWheelId=w.id;show("Saved spin");});if(!add)spaceHorizontal(pair);weight(pair,b);}
                 secondary(c,"Random Add / Remove",()->{JSONArray records=WheelStore.read(this);WheelStore.Choice chosen=WheelStore.chooseAlarm(records,new JSONArray().put(WheelAlarmChoice.id(r.optString("id"),WheelAlarmChoice.BOTH)),Chance.RNG);if(chosen==null){error("No eligible options remain");return;}savedWheelId=chosen.id;show("Saved spin");});
@@ -944,31 +947,46 @@ public class MainActivity extends Activity {
     private void editSavedWheel(JSONObject r){
         show("Edit wheel");heading(content,r==null?"New saved wheel":"Edit saved wheel","Each option can have its own weight.");LinearLayout c=card(content);
         EditText name=str(c,"Wheel name",r==null?"":r.optString("name"));EntryEditor editor=new EntryEditor(c,r==null?"":r.optString("entries"),"option",false,true,100);
+        secondary(c,"Load saved list",()->loadReusableEntries(editor));
         CheckBox remove=check(c,"Remove winner after spin (including timer spins)",r!=null&&r.optBoolean("removeWinner"));
         c.addView(text("Changing the option list resets its removed options. Changing its name or removal mode preserves them.",13,MUTED,false));
         action(c,"Save wheel",()->{Set<Integer> removed=r!=null&&r.optString("entries").equals(editor.raw())?WheelModel.decodeRemoved(r.optString("removed")):Collections.emptySet();
             WheelStore.upsert(this,r==null?UUID.randomUUID().toString():r.optString("id"),val(name),false,editor.raw(),Collections.emptyList(),remove.isChecked(),removed);show("Saved wheels");});
     }
+    private String collectionMode(JSONObject r){return r.optBoolean("returnToStock",true)?"Remove returns copies to Add stock":"Remove uses copies up";}
+    private void showCollectionStock(String id){
+        JSONObject r=WheelStore.find(WheelStore.read(this),id);if(r==null){error("Collection no longer available");return;}
+        LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        List<WheelModel.Item> items=WheelStore.items(r);body.addView(text(WheelModel.stockSummary(items),15,accent,true));body.addView(text(collectionMode(r),14,MUTED,false));space(body,10);
+        for(WheelModel.Item item:items){body.addView(text(item.name,16,TEXT,true));body.addView(text(WheelModel.stockText(item),14,MUTED,false));space(body,10);}
+        ScrollView sc=new ScrollView(this);sc.addView(body);AlertDialog d=new AlertDialog.Builder(this).setTitle(r.optString("name")+" stock").setView(sc).setNegativeButton("Done",null).create();d.show();styleEditorDialog(d);
+    }
     private void editCollection(JSONObject r){
         show("Edit collection");heading(content,r==null?"New linked collection":"Edit linked collection","Owned copies can be removed; available copies can be added.");
         LinearLayout c=card(content);EditText name=str(c,"Collection name",r==null?"":r.optString("name"));ArrayList<WheelModel.Item> items=r==null?new ArrayList<>():WheelStore.items(r);
+        String originalStock=r==null?null:WheelStore.itemsJson(items).toString();
+        CheckBox returns=check(c,"Return removed items to Add stock",r==null||r.optBoolean("returnToStock",true));
+        c.addView(text("Off: removed copies are used up until you restore them.",13,MUTED,false));space(c,10);
         TextView summary=text("",14,accent,true);c.addView(summary);space(c,8);
         LinearLayout rows=col();c.addView(rows);LinearLayout actions=row();c.addView(actions);
         Runnable[] render={null};Button add=button("+ Add item",false,()->collectionItemDialog(items,-1,render[0]));weight(actions,add);spaceHorizontal(actions);Button paste=button("Paste items",false,()->collectionPasteDialog(items,render[0]));weight(actions,paste);
+        if(r==null)secondary(c,"Load saved list",()->chooseReusableList(source->{List<WheelModel.Item> next=source.collection();items.clear();items.addAll(next);render[0].run();}));
+        Button restore=button("Restore used copies to stock",false,()->new AlertDialog.Builder(this).setTitle("Restore used copies?").setMessage("Used copies become available to Add again. Your owned quantities stay the same. Save linked wheels to apply.").setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->{List<WheelModel.Item> next=WheelModel.restoreUsed(items);items.clear();items.addAll(next);render[0].run();}).show());c.addView(restore);
         render[0]=()->{
-            rows.removeAllViews();long owned=0,total=0;for(WheelModel.Item i:items){owned+=i.owned;total+=i.total;}
-            summary.setText(items.size()+" items • "+owned+" owned • "+(total-owned)+" available");
+            rows.removeAllViews();
+            summary.setText(items.size()+" items • "+WheelModel.stockSummary(items));
+            restore.setVisibility(WheelModel.hasUsed(items)?View.VISIBLE:View.GONE);
             if(items.isEmpty())rows.addView(text("No items yet",14,MUTED,false));
-            for(int i=0;i<Math.min(items.size(),4);i++){int index=i;WheelModel.Item item=items.get(i);LinearLayout line=row();line.setPadding(dp(10),dp(5),dp(5),dp(5));line.setBackground(bg(FIELD,12));LinearLayout label=col();label.addView(text(item.name,16,TEXT,true));label.addView(text(item.owned+" / "+item.total+" owned • "+(item.total-item.owned)+" available",13,MUTED,false));weight(line,label);
+            for(int i=0;i<Math.min(items.size(),4);i++){int index=i;WheelModel.Item item=items.get(i);LinearLayout line=row();line.setPadding(dp(10),dp(5),dp(5),dp(5));line.setBackground(bg(FIELD,12));LinearLayout label=col();label.addView(text(item.name,16,TEXT,true));label.addView(text(WheelModel.stockText(item),13,MUTED,false));weight(line,label);
                 Button edit=button("Edit",false,()->collectionItemDialog(items,index,render[0]));line.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(line);Button del=button("×",false,()->{items.remove(index);render[0].run();});del.setContentDescription("Remove "+item.name);line.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(line);space(rows,6);
             }
             if(items.size()>4){Button more=button("Manage all ("+items.size()+")",false,()->collectionManage(items,render[0]));rows.addView(more);space(rows,6);}
             add.setEnabled(items.size()<WheelModel.MAX);paste.setEnabled(items.size()<WheelModel.MAX);
         };render[0].run();
-        action(c,"Save linked wheels",()->{WheelStore.upsert(this,r==null?UUID.randomUUID().toString():r.optString("id"),val(name),true,"",items);show("Saved wheels");});
+        action(c,"Save linked wheels",()->{WheelStore.upsertCollection(this,r==null?UUID.randomUUID().toString():r.optString("id"),val(name),items,returns.isChecked(),originalStock);show("Saved wheels");});
     }
     private void collectionManage(ArrayList<WheelModel.Item> items,Runnable changed){
-        String[] labels=items.stream().map(i->i.name+"  •  "+i.owned+" / "+i.total+" owned").toArray(String[]::new);
+        String[] labels=items.stream().map(i->i.name+"  •  "+WheelModel.stockText(i)).toArray(String[]::new);
         new AlertDialog.Builder(this).setTitle("Manage items").setItems(labels,(d,w)->new AlertDialog.Builder(this).setTitle(items.get(w).name).setItems(new String[]{"Edit","Remove"},(dd,choice)->{if(choice==0)collectionItemDialog(items,w,changed);else{items.remove(w);changed.run();}}).show()).setNegativeButton("Done",null).show();
     }
     private void collectionPasteDialog(ArrayList<WheelModel.Item> items,Runnable changed){
@@ -985,18 +1003,20 @@ public class MainActivity extends Activity {
         EditText name=str(body,"Item name",adding?"":old.name);name.setHint("Enter a name");
         LinearLayout quantities=row();body.addView(quantities);LinearLayout left=col(),right=col();weight(quantities,left);spaceHorizontal(quantities);weight(quantities,right);
         EditText total=num(left,"Total copies",adding?"1":Long.toString(old.total)),owned=num(right,"Already owned",adding?"0":Long.toString(old.owned));total.setSelectAllOnFocus(true);owned.setSelectAllOnFocus(true);
-        TextView status=text(adding?"Add keeps this prompt open for the next item.":"Owned cannot exceed total copies.",13,MUTED,false);body.addView(status);space(body,6);
+        EditText used=adding?null:num(body,"Used up",Long.toString(old.used));if(used!=null)used.setSelectAllOnFocus(true);
+        TextView status=text(adding?"Add keeps this prompt open for the next item.":"Owned plus used cannot exceed total copies.",13,MUTED,false);body.addView(status);space(body,6);
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(adding?"Add items":"Edit item").setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
         int[] added={0};
         Runnable submit=()->{
-            name.setError(null);total.setError(null);owned.setError(null);
-            long a,b;
+            name.setError(null);total.setError(null);owned.setError(null);if(used!=null)used.setError(null);
+            long a,b,u=0;
             try{a=number(total,1,Picker.MAX_STOCK);}catch(IllegalArgumentException e){total.setError(e.getMessage());focusPromptField(dlg,total,true);return;}
             try{b=number(owned,0,Picker.MAX_STOCK);}catch(IllegalArgumentException e){owned.setError(e.getMessage());focusPromptField(dlg,owned,true);return;}
             if(b>a){owned.setError("Cannot exceed total copies");focusPromptField(dlg,owned,true);return;}
+            if(used!=null){try{u=number(used,0,a-b);}catch(IllegalArgumentException e){used.setError("Owned plus used cannot exceed total copies");focusPromptField(dlg,used,true);return;}}
             try{
-                WheelModel.Item item=new WheelModel.Item(val(name),a,b);
+                WheelModel.Item item=new WheelModel.Item(val(name),a,b,u);
                 List<WheelModel.Item> next=CollectionEntries.put(items,index,item);items.clear();items.addAll(next);changed.run();
                 if(!adding){dlg.dismiss();return;}
                 if(items.size()>=WheelModel.MAX){dlg.dismiss();error("Collection is full");return;}
@@ -1004,12 +1024,12 @@ public class MainActivity extends Activity {
                 sc.smoothScrollTo(0,0);focusPromptField(dlg,name,false);
             }catch(IllegalArgumentException e){name.setError(e.getMessage());focusPromptField(dlg,name,false);}
         };
-        name.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);total.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);owned.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);owned.setImeActionLabel(adding?"Add":"Save",EditorInfo.IME_ACTION_DONE);
+        name.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);total.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);owned.setImeOptions((adding?EditorInfo.IME_ACTION_DONE:EditorInfo.IME_ACTION_NEXT)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);if(adding)owned.setImeActionLabel("Add",EditorInfo.IME_ACTION_DONE);else{used.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);used.setImeActionLabel("Save",EditorInfo.IME_ACTION_DONE);}
         TextView.OnEditorActionListener listener=(v,actionId,event)->{
             if(!promptEnter(actionId,event))return false;if(event!=null&&(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0))return true;
-            if(v==name)focusPromptField(dlg,total,true);else if(v==total)focusPromptField(dlg,owned,true);else submit.run();return true;
+            if(v==name)focusPromptField(dlg,total,true);else if(v==total)focusPromptField(dlg,owned,true);else if(v==owned&&used!=null)focusPromptField(dlg,used,true);else submit.run();return true;
         };
-        name.setOnEditorActionListener(listener);total.setOnEditorActionListener(listener);owned.setOnEditorActionListener(listener);
+        name.setOnEditorActionListener(listener);total.setOnEditorActionListener(listener);owned.setOnEditorActionListener(listener);if(used!=null)used.setOnEditorActionListener(listener);
         dlg.show();styleEditorDialog(dlg);dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->submit.run());focusPromptField(dlg,name,false);
     }
@@ -1021,24 +1041,35 @@ public class MainActivity extends Activity {
     private WheelView wheelPreview(LinearLayout c,WheelModel.Options o){
         WheelView wheel=new WheelView();wheel.setSegments(o);c.addView(wheel,new LinearLayout.LayoutParams(-1,dp(270)));return wheel;
     }
+    private void spinAvailability(Button b,WheelStore.Choice w){
+        boolean ready=w!=null&&w.options().ready();b.setEnabled(ready);b.setText(ready?"Spin":w!=null&&w.linked?(w.add?"Nothing to add":"Nothing to remove"):"No eligible options");
+        b.setBackground(ripple(ready?accent:SECONDARY,12));b.setTextColor(ready?BG:MUTED);
+    }
+    private String wheelStatus(WheelStore.Choice w){WheelModel.Options o=w.options();if(w.linked){String status=o.names.size()+(w.add?" available item types":" owned item types");return o.inactive()>0?status+" • "+o.inactive()+" used up":status;}return o.names.size()+" available • "+o.inactive()+" grey";}
     private void savedSpinPage(){
-        WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),savedWheelId);if(w==null){heading(content,"Wheel unavailable","");secondary(content,"Back to saved wheels",()->show("Saved wheels"));return;}
-        heading(content,w.name,w.linked?"Grey items have no available stock.":"Grey options are excluded from spins.");LinearLayout c=card(content);WheelView wheel=wheelPreview(c,w.options());
-        TextView status=text(w.options().names.size()+" available • "+w.options().inactive()+" grey",14,MUTED,true);status.setGravity(Gravity.CENTER);c.addView(status);
-        TextView outcome=text("Ready",26,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
-        Button spin=button("Spin",true,()->{});space(c,10);c.addView(spin);spin.setEnabled(w.options().ready());
+        final String wheelId=savedWheelId;
+        WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),wheelId);if(w==null){heading(content,"Wheel unavailable","");secondary(content,"Back to saved wheels",()->show("Saved wheels"));return;}
+        heading(content,w.name,w.linked?collectionMode(w.record):"Grey options are excluded from spins.");LinearLayout c=card(content);WheelView wheel=wheelPreview(c,w.options());
+        TextView status=text(wheelStatus(w),14,MUTED,true);status.setGravity(Gravity.CENTER);c.addView(status);
+        TextView inventory=text(w.linked?WheelModel.stockSummary(WheelStore.items(w.record)):"",14,accent,true);inventory.setGravity(Gravity.CENTER);if(w.linked)c.addView(inventory);
+        TextView outcome=text(w.options().ready()?"Ready":"No eligible items",24,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
+        Button spin=button("Spin",true,()->{});space(c,10);c.addView(spin);spinAvailability(spin,w);
         CheckBox remove=w.linked?null:check(c,"Remove winner after spin",w.removeWinner());
         Button reset=w.linked?null:button("Reset removed options",false,()->{});
         if(remove!=null){
-            remove.setOnCheckedChangeListener((b,checked)->{JSONArray a=WheelStore.read(this);WheelStore.Choice current=WheelStore.choice(a,savedWheelId);if(current==null)return;TimerStore.put(current.record,"removeWinner",checked);WheelStore.save(this,a);});
-            c.addView(reset);reset.setEnabled(!w.removed().isEmpty());reset.setOnClickListener(v->{JSONArray a=WheelStore.read(this);WheelStore.Choice current=WheelStore.choice(a,savedWheelId);if(current==null)return;TimerStore.put(current.record,"removed","");WheelStore.save(this,a);show("Saved spin");});
+            remove.setOnCheckedChangeListener((b,checked)->{JSONArray a=WheelStore.read(this);WheelStore.Choice current=WheelStore.choice(a,wheelId);if(current==null)return;TimerStore.put(current.record,"removeWinner",checked);WheelStore.save(this,a);});
+            c.addView(reset);reset.setEnabled(!w.removed().isEmpty());reset.setOnClickListener(v->{JSONArray a=WheelStore.read(this);WheelStore.Choice current=WheelStore.choice(a,wheelId);if(current==null)return;TimerStore.put(current.record,"removed","");WheelStore.save(this,a);show("Saved spin");});
             c.addView(text("Removal mode and reset apply to this saved wheel in timers too.",13,MUTED,false));
         }
         LinearLayout greyList=col();c.addView(greyList);
-        java.util.function.Consumer<WheelModel.Options> greyRows=o->{greyList.removeAllViews();for(int i=0;i<o.displayNames.size();i++)if(!o.selectable.get(i)){TextView label=text(o.displayNames.get(i)+" • unavailable",14,MUTED,false);greyList.addView(label);}};
-        greyRows.accept(w.options());
-        spin.setOnClickListener(v->{try{JSONArray a=WheelStore.read(this);WheelStore.Choice fresh=WheelStore.choice(a,savedWheelId);if(fresh==null)throw new IllegalArgumentException("Wheel was deleted");WheelStore.Spin draw=WheelStore.spin(fresh,Chance.RNG);WheelStore.save(this,a);TimerStore.history(this,fresh.name,draw.result);spin.setEnabled(false);if(remove!=null){remove.setEnabled(false);reset.setEnabled(false);}
-            animateSpin(wheel,draw,()->{outcome.setText(draw.result);WheelModel.Options updated=fresh.options();spin.setEnabled(updated.ready());wheel.setSegments(updated);if(fresh.linked)wheel.rotation=0;wheel.invalidate();status.setText(updated.names.size()+" available • "+updated.inactive()+" grey");greyRows.accept(updated);if(remove!=null){remove.setEnabled(true);reset.setEnabled(!fresh.removed().isEmpty());}});
+        java.util.function.Consumer<WheelStore.Choice> greyRows=current->{greyList.removeAllViews();WheelModel.Options o=current.options();List<WheelModel.Item> items=current.linked?WheelStore.items(current.record):Collections.emptyList();int count=0;
+            for(int i=0;i<o.displayNames.size();i++)if(!o.selectable.get(i)){if(current.linked&&count++>=4)continue;String detail=current.linked?WheelModel.stockText(items.get(o.displayIndices.get(i))):"unavailable";greyList.addView(text(o.displayNames.get(i)+" • "+detail,13,MUTED,false));}
+            if(current.linked&&count>4)greyList.addView(text("+"+(count-4)+" more grey items • View stock",13,MUTED,false));};
+        greyRows.accept(w);
+        Button opposite=w.linked?button(w.add?"Open Remove wheel":"Open Add wheel",false,()->{savedWheelId=new WheelStore.Choice(w.record,!w.add).id;show("Saved spin");}):null;
+        if(opposite!=null){space(c,8);c.addView(opposite);secondary(c,"View collection stock",()->showCollectionStock(w.record.optString("id")));}
+        spin.setOnClickListener(v->{try{JSONArray a=WheelStore.read(this);WheelStore.Choice fresh=WheelStore.choice(a,wheelId);if(fresh==null)throw new IllegalArgumentException("Wheel was deleted");WheelStore.Spin draw=WheelStore.spin(fresh,Chance.RNG);WheelStore.save(this,a);TimerStore.history(this,fresh.name,draw.result);spin.setEnabled(false);if(remove!=null){remove.setEnabled(false);reset.setEnabled(false);}if(opposite!=null)opposite.setEnabled(false);
+            animateSpin(wheel,draw,()->{outcome.setText(draw.result);WheelStore.Choice current=WheelStore.choice(WheelStore.read(this),wheelId);spinAvailability(spin,current);if(current==null)return;WheelModel.Options updated=current.options();wheel.setSegments(updated);if(current.linked)wheel.rotation=0;wheel.invalidate();status.setText(wheelStatus(current));greyRows.accept(current);if(current.linked){inventory.setText(WheelModel.stockSummary(WheelStore.items(current.record)));opposite.setEnabled(true);}if(remove!=null){remove.setEnabled(true);reset.setEnabled(!current.removed().isEmpty());}});
         }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}});
         secondary(c,"Back to saved wheels",()->show("Saved wheels"));
     }
@@ -1047,12 +1078,13 @@ public class MainActivity extends Activity {
         if(timer==null||!"wheel".equals(timer.optString("state"))||!event.equals(timer.optString("event"))){heading(content,"Round finished","Check your timer or history for the saved result.");action(content,"Back to timers",()->show("Timers"));return;}
         WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));heading(content,w==null?timer.optString("wheelName"):w.name,timer.optInt("spinsLeft")+" spins remaining • "+timer.optString("name"));
         LinearLayout c=card(content);WheelView wheel=wheelPreview(c,w==null?new WheelModel.Options():w.options());
+        TextView inventory=text(w!=null&&w.linked?WheelModel.stockSummary(WheelStore.items(w.record))+"\n"+collectionMode(w.record):"",14,accent,true);inventory.setGravity(Gravity.CENTER);if(w!=null&&w.linked)c.addView(inventory);
         TextView outcome=text(timer.optString("spinResults").isEmpty()?"Ready":timer.optString("spinResults"),22,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
-        Button spin=button("Spin",true,()->{});c.addView(spin);spin.setEnabled(w!=null&&w.options().ready());Button next=button("Continue",true,()->show("Alarm wheel"));next.setVisibility(View.GONE);c.addView(next);
+        Button spin=button("Spin",true,()->{});c.addView(spin);spinAvailability(spin,w);Button next=button("Continue",true,()->show("Alarm wheel"));next.setVisibility(View.GONE);c.addView(next);
         Button finish=button("Finish round",false,()->{TimerStore.command(this,id,event,"finishWheel");JSONObject after=TimerStore.find(TimerStore.timers(this),id);if(after!=null&&TimerStore.needsAttention(after))openAlarm(after);else show("Timers");});space(c,8);c.addView(finish);
         if(!spin.isEnabled())c.addView(text("No eligible options remain. Finish this round to continue.",14,MUTED,false));
         spin.setOnClickListener(v->{try{WheelStore.Spin draw=TimerStore.spinWheel(this,id,event);spin.setEnabled(false);finish.setEnabled(false);wheelAnimating=true;animateSpin(wheel,draw,()->{
-            wheelAnimating=false;outcome.setText(draw.result);WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked)wheel.rotation=0;wheel.invalidate();}
+            wheelAnimating=false;outcome.setText(draw.result);WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
             JSONObject now=TimerStore.find(TimerStore.timers(this),id);boolean more=now!=null&&"wheel".equals(now.optString("state"))&&event.equals(now.optString("event"));
             boolean task=now!=null&&"task".equals(now.optString("state"));
             next.setText(more?"Next spin ("+now.optInt("spinsLeft")+" left)":task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);
@@ -1201,7 +1233,8 @@ public class MainActivity extends Activity {
         space(c,8);c.addView(reset);
         EditText preset=str(c,"Save snapshot as (optional)","");
         secondary(c,"Save named list",()->{if(editor.items.isEmpty())throw new IllegalArgumentException("Add an item first");if(val(preset).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=pickerLists();TimerStore.put(lists,val(preset),pickerState(editor.items,editor.mode));savePickerLists(lists);error("List saved");});
-        secondary(c,"Load or delete saved list",()->{JSONObject lists=pickerLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}
+        secondary(c,"Load saved list",()->chooseReusableList(source->{source.validateSize(Picker.MAX_ITEMS);editor.mode=source.mode;editor.replace(source.items);mode.setSelection(source.mode);preset.setText("");}));
+        secondary(c,"Manage saved picker lists",()->{JSONObject lists=pickerLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}
             new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{
                 if(ww==0){JSONObject savedList=lists.optJSONObject(keys.get(w));if(savedList==null)return;int m=Math.max(0,Math.min(Picker.STOCK,savedList.optInt("mode")));editor.mode=m;editor.replace(pickerItems(savedList.optJSONArray("items")));mode.setSelection(m);preset.setText(keys.get(w));}
                 else{lists.remove(keys.get(w));savePickerLists(lists);}
@@ -1225,7 +1258,8 @@ public class MainActivity extends Activity {
         heading(content,tool.equals("Shuffle")?"List shuffler":"Team generator","");
         LinearLayout c=card(content);EntryEditor entries=new EntryEditor(c,saved("list.entries",""),"item",false,false,500);entries.changed=()->remember("list.entries",entries.raw());EditText presetName=str(c,"Save as (optional)","");
         secondary(c,"Save named list",()->{Chance.lines(entries.raw());if(val(presetName).isEmpty())throw new IllegalArgumentException("Enter a list name");JSONObject lists=readLists();TimerStore.put(lists,val(presetName),entries.raw());prefs().edit().putString("lists",lists.toString()).commit();error("List saved");});
-        secondary(c,"Load or delete saved list",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));entries.changed.run();presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
+        secondary(c,"Load saved list",()->loadReusableEntries(entries));
+        secondary(c,"Manage Teams / Shuffle lists",()->{JSONObject lists=readLists();ArrayList<String> keys=new ArrayList<>();lists.keys().forEachRemaining(keys::add);Collections.sort(keys);if(keys.isEmpty()){error("No saved lists yet");return;}new AlertDialog.Builder(this).setTitle("Saved lists").setItems(keys.toArray(new String[0]),(d,w)->new AlertDialog.Builder(this).setTitle(keys.get(w)).setItems(new String[]{"Load","Delete"},(dd,ww)->{if(ww==0){entries.set(lists.optString(keys.get(w)));entries.changed.run();presetName.setText(keys.get(w));}else{lists.remove(keys.get(w));prefs().edit().putString("lists",lists.toString()).commit();}}).show()).show();});
         space(c,10);EditText amount=tool.equals("Shuffle")?null:num(c,"Number of teams","2");
         TextView result=resultBox(c);action(c,tool.equals("Teams")?"Make teams":"Shuffle",()->{
             List<String> items=Chance.lines(entries.raw());remember("list.entries",entries.raw());Collections.shuffle(items,Chance.RNG);
@@ -1234,6 +1268,21 @@ public class MainActivity extends Activity {
             else{int n=count(amount,100);if(n>items.size())throw new IllegalArgumentException("More teams than people");ArrayList<ArrayList<String>> groups=new ArrayList<>();for(int i=0;i<n;i++)groups.add(new ArrayList<>());for(int i=0;i<items.size();i++)groups.get(i%n).add(items.get(i));for(int i=0;i<n;i++)output.add("Team "+(i+1)+": "+String.join(", ",groups.get(i)));}
             result(result,tool,String.join("\n",output));
         });
+    }
+    private List<ReusableLists.Source> reusableLists(){
+        ArrayList<ReusableLists.Source> sources=new ArrayList<>();
+        JSONObject plain=readLists();plain.keys().forEachRemaining(name->{try{sources.add(ReusableLists.plain(name,plain.optString(name)));}catch(IllegalArgumentException ignored){}});
+        JSONObject picker=pickerLists();picker.keys().forEachRemaining(name->{JSONObject r=picker.optJSONObject(name);if(r!=null)sources.add(new ReusableLists.Source(name,"Picker list",Math.max(0,Math.min(Picker.STOCK,r.optInt("mode"))),pickerItems(r.optJSONArray("items"))));});
+        JSONArray wheels=WheelStore.read(this);for(int i=0;i<wheels.length();i++){JSONObject r=wheels.optJSONObject(i);if(r==null)continue;try{sources.add(r.optBoolean("collection")?ReusableLists.collection(r.optString("name"),WheelStore.items(r)):ReusableLists.wheel(r.optString("name"),r.optString("entries")));}catch(IllegalArgumentException ignored){}}
+        sources.removeIf(source->source.items.isEmpty());sources.sort(Comparator.comparing(ReusableLists.Source::label,String.CASE_INSENSITIVE_ORDER));return sources;
+    }
+    private void chooseReusableList(java.util.function.Consumer<ReusableLists.Source> accept){
+        List<ReusableLists.Source> all=reusableLists();if(all.isEmpty()){error("No saved lists yet");return;}
+        String[] labels=all.stream().map(ReusableLists.Source::label).toArray(String[]::new);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Load a saved list (copy)").setItems(labels,(dialog,index)->{try{accept.accept(all.get(index));}catch(IllegalArgumentException|IllegalStateException ex){error(ex.getMessage());}}).setNegativeButton("Cancel",null).create();d.show();styleEditorDialog(d);
+    }
+    private void loadReusableEntries(EntryEditor entries){
+        chooseReusableList(source->{entries.set(entries.weighted?source.wheel():source.plain(entries.limit));entries.changed.run();});
     }
     private JSONObject readLists(){try{return new JSONObject(prefs().getString("lists","{}"));}catch(JSONException e){return new JSONObject();}}
     private void coinTool(){
@@ -1294,6 +1343,6 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 13",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 14",14,MUTED,false));
     }
 }

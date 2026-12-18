@@ -65,7 +65,7 @@ public class WheelModelTest {
     @Test public void greyZeroAndDepletedStockStayVisible(){
         WheelModel.Options regular=WheelModel.regular("Blue | 1\nRed | 0");assertEquals(Arrays.asList(true,false),regular.selectable);assertEquals(1,regular.inactive());
         ArrayList<WheelModel.Item> items=new ArrayList<>(Arrays.asList(new WheelModel.Item("Blue",3,3),new WheelModel.Item("Green",1,0)));
-        WheelModel.Options add=WheelModel.collection(items,true);assertEquals(Arrays.asList("Blue","Green"),add.displayNames);assertEquals(Arrays.asList(false,true),add.selectable);
+        WheelModel.Options add=WheelModel.collection(items,true);assertEquals(Arrays.asList("Green"),add.displayNames);assertEquals(Arrays.asList(true),add.selectable);
         items.set(0,items.get(0).move(false));assertEquals(Arrays.asList(true,true),WheelModel.collection(items,true).selectable);
     }
     @Test public void fullyRemovedWheelRemainsVisibleButCannotSpin(){

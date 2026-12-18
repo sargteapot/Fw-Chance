@@ -14,11 +14,12 @@ final class WheelStore {
             id=r.optString("id")+(linked?(add?":add":":remove"):"");
             name=r.optString("name")+(linked?(add?" — Add":" — Remove"):"");
         }
+        boolean returnToStock(){return record.optBoolean("returnToStock",true);}
         boolean removeWinner(){return !linked&&record.optBoolean("removeWinner");}
         Set<Integer> removed(){return WheelModel.decodeRemoved(record.optString("removed"));}
         long availableSpins(){if(!linked)return removeWinner()?options().names.size():WheelModel.MAX;long n=0;for(WheelModel.Item i:items(record))n+=i.available(add);return n;}
         WheelModel.Options options(){
-            try{return linked?WheelModel.collection(items(record),add):WheelModel.regular(record.optString("entries"),removed());}
+            try{return linked?WheelModel.collection(items(record),add,returnToStock()):WheelModel.regular(record.optString("entries"),removed());}
             catch(IllegalArgumentException e){return new WheelModel.Options();}
         }
     }
@@ -75,21 +76,28 @@ final class WheelStore {
     }
     static ArrayList<WheelModel.Item> items(JSONObject r){
         ArrayList<WheelModel.Item> out=new ArrayList<>();JSONArray a=r.optJSONArray("items");if(a==null)return out;
-        for(int i=0;i<a.length();i++){JSONObject item=a.optJSONObject(i);if(item!=null)out.add(new WheelModel.Item(item.optString("name"),item.optLong("total"),item.optLong("owned")));}return out;
+        for(int i=0;i<a.length();i++){JSONObject item=a.optJSONObject(i);if(item!=null)out.add(new WheelModel.Item(item.optString("name"),item.optLong("total"),item.optLong("owned"),item.optLong("used",0)));}return out;
     }
     static JSONArray itemsJson(List<WheelModel.Item> items){
-        JSONArray a=new JSONArray();for(WheelModel.Item item:items){JSONObject o=new JSONObject();TimerStore.put(o,"name",item.name);TimerStore.put(o,"total",item.total);TimerStore.put(o,"owned",item.owned);a.put(o);}return a;
+        JSONArray a=new JSONArray();for(WheelModel.Item item:items){JSONObject o=new JSONObject();TimerStore.put(o,"name",item.name);TimerStore.put(o,"total",item.total);TimerStore.put(o,"owned",item.owned);TimerStore.put(o,"used",item.used);a.put(o);}return a;
     }
     static void upsert(Context c,String id,String name,boolean collection,String entries,List<WheelModel.Item> items){upsert(c,id,name,collection,entries,items,false,Collections.emptySet());}
     static void upsert(Context c,String id,String name,boolean collection,String entries,List<WheelModel.Item> items,boolean removeWinner,Set<Integer> removed){
+        upsert(c,id,name,collection,entries,items,removeWinner,removed,null,null);
+    }
+    static void upsertCollection(Context c,String id,String name,List<WheelModel.Item> items,boolean returnToStock,String originalStock){
+        upsert(c,id,name,true,"",items,false,Collections.emptySet(),returnToStock,originalStock);
+    }
+    static void upsert(Context c,String id,String name,boolean collection,String entries,List<WheelModel.Item> items,boolean removeWinner,Set<Integer> removed,Boolean returnToStock,String originalStock){
         if(name.trim().isEmpty())throw new IllegalArgumentException("Enter a wheel name");
         JSONArray records=read(c);JSONObject r=find(records,id);
+        if(originalStock!=null&&(r==null||!itemsJson(items(r)).toString().equals(originalStock)))throw new IllegalArgumentException("Stock changed while editing. Reopen the collection to save against the latest quantities.");
         for(int i=0;i<records.length();i++){JSONObject other=records.optJSONObject(i);if(other!=null&&!other.optString("id").equals(id)&&other.optString("name").equalsIgnoreCase(name))throw new IllegalArgumentException("That name is already used");}
         if(collection){if(items.isEmpty()||items.size()>WheelModel.MAX)throw new IllegalArgumentException("Add 1–100 collection items");Set<String> names=new HashSet<>();for(WheelModel.Item item:items)if(!names.add(item.name.toLowerCase(Locale.ROOT)))throw new IllegalArgumentException("Combine identical item names into one quantity");}
         else if(!WheelModel.regular(entries).ready())throw new IllegalArgumentException("Give at least one option a positive weight");
         if(r==null){if(records.length()>=100)throw new IllegalArgumentException("Maximum 100 saved wheels or collections");r=new JSONObject();TimerStore.put(r,"id",id);records.put(r);}
         TimerStore.put(r,"name",name);TimerStore.put(r,"collection",collection);
-        if(collection)TimerStore.put(r,"items",itemsJson(items));else{TimerStore.put(r,"entries",entries);TimerStore.put(r,"removeWinner",removeWinner);TimerStore.put(r,"removed",WheelModel.encodeRemoved(removed));}
+        if(collection){TimerStore.put(r,"items",itemsJson(items));if(returnToStock!=null)TimerStore.put(r,"returnToStock",returnToStock);}else{TimerStore.put(r,"entries",entries);TimerStore.put(r,"removeWinner",removeWinner);TimerStore.put(r,"removed",WheelModel.encodeRemoved(removed));}
         save(c,records);
     }
     static void delete(Context c,String id){JSONArray a=read(c),b=new JSONArray();for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&!r.optString("id").equals(id))b.put(r);}save(c,b);}
@@ -100,9 +108,9 @@ final class WheelStore {
     /** Mutates only the in-memory records; caller persists the wheel and timer together. */
     static Spin spin(Choice w,Random rng){
         WheelModel.Options o=w.options();int winner=o.winner(rng);String name=o.names.get(winner),result=name;
-        if(w.linked){ArrayList<WheelModel.Item> items=items(w.record);int i=o.indices.get(winner);WheelModel.Item item=items.get(i).move(w.add);
+        if(w.linked){ArrayList<WheelModel.Item> items=items(w.record);int i=o.indices.get(winner);WheelModel.Item item=items.get(i).move(w.add,w.returnToStock());
             items.set(i,item);TimerStore.put(w.record,"items",itemsJson(items));
-            result=(w.add?"Added: ":"Removed: ")+name+"\n"+item.owned+" owned / "+item.total+" total";
+            result=(w.add?"Added: ":"Removed: ")+name+"\n"+(!w.add?(w.returnToStock()?"Returned to Add stock\n":"Used up (not returned)\n"):"")+WheelModel.stockText(item);
         }else if(w.removeWinner()){Set<Integer> removed=w.removed();removed.add(o.indices.get(winner));TimerStore.put(w.record,"removed",WheelModel.encodeRemoved(removed));}
         return new Spin(result,o,winner);
     }

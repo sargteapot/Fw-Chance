@@ -46,20 +46,20 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/chance.p12"
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chance.p12" --ks-type PKCS12 --ks-key-alias chance --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out FW-Chance-13.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --verbose --print-certs FW-Chance-13.apk | tee signer.txt
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chance.p12" --ks-type PKCS12 --ks-key-alias chance --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out FW-Chance-14.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose --print-certs FW-Chance-14.apk | tee signer.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signer.txt)"
           test "$actual" = "$EXPECTED"
-          "$BT/aapt2" dump badging FW-Chance-13.apk | tee badging.txt
-          grep -F "package: name='nz.co.fordwalls.chance' versionCode='13' versionName='0.1.12-alpha'" badging.txt
+          "$BT/aapt2" dump badging FW-Chance-14.apk | tee badging.txt
+          grep -F "package: name='nz.co.fordwalls.chance' versionCode='14' versionName='0.1.13-alpha'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then echo 'Debuggable APK rejected'; exit 1; fi
-          sha256sum FW-Chance-13.apk
+          sha256sum FW-Chance-14.apk
       - name: Candidate artifact
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[signed candidate]'))
         uses: actions/upload-artifact@v4
         with:
           name: FW-Chance-signed-candidate
-          path: FW-Chance-13.apk
+          path: FW-Chance-14.apk
   publish-approved:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[signed candidate]') && contains(github.event.head_commit.message, '[owner approved release]')
@@ -76,6 +76,6 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          test -s FW-Chance-13.apk
-          gh release create v0.1.12-alpha FW-Chance-13.apk --repo "$REPO" --target "$GITHUB_SHA" --prerelease --title "FW Chance 0.1.12-alpha" --notes "Improves linked collection and standard wheel rapid item entry, adds paste-many collection import, compact collection rows and native FW-themed prompts."
-          gh release view v0.1.12-alpha --repo "$REPO" --json tagName,isDraft,isPrerelease,assets,url
+          test -s FW-Chance-14.apk
+          gh release create v0.1.13-alpha FW-Chance-14.apk --repo "$REPO" --target "$GITHUB_SHA" --prerelease --title "FW Chance 0.1.13-alpha" --notes "Linked collections now transfer or consume stock, hide absent items, and show used-up copies on Remove in consumption mode. Named lists are reusable across compatible tools and alarms."
+          gh release view v0.1.13-alpha --repo "$REPO" --json tagName,isDraft,isPrerelease,assets,url

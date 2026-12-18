@@ -2,19 +2,34 @@ package nz.co.fordwalls.chance;
 
 import java.util.*;
 
-/** A finite collection is split between owned and available units. */
+/** A finite collection is split among owned, available and consumed units. */
 final class WheelModel {
     static final int MAX=100;
     static final class Item {
-        final String name; final long total,owned;
-        Item(String name,long total,long owned){
+        final String name; final long total,owned,used;
+        Item(String name,long total,long owned){this(name,total,owned,0);}
+        Item(String name,long total,long owned,long used){
             if(name==null||name.trim().isEmpty()||name.contains("\n")||name.contains("\r"))throw new IllegalArgumentException("Enter an item name");
-            if(total<1||total>Picker.MAX_STOCK||owned<0||owned>total)throw new IllegalArgumentException("Owned quantity must be between zero and the total supply");
-            this.name=name.trim();this.total=total;this.owned=owned;
+            if(total<1||total>Picker.MAX_STOCK||owned<0||used<0||used>total||owned>total-used)throw new IllegalArgumentException("Owned plus used copies cannot exceed total supply");
+            this.name=name.trim();this.total=total;this.owned=owned;this.used=used;
         }
-        long available(boolean add){return add?total-owned:owned;}
-        Item move(boolean add){if(available(add)==0)throw new IllegalArgumentException("No eligible copies");return new Item(name,total,owned+(add?1:-1));}
+        long available(boolean add){return add?total-owned-used:owned;}
+        Item move(boolean add){return move(add,true);}
+        Item move(boolean add,boolean returnToStock){
+            if(available(add)==0)throw new IllegalArgumentException("No eligible copies");
+            return new Item(name,total,owned+(add?1:-1),used+(!add&&!returnToStock?1:0));
+        }
+        Item restoreUsed(){return new Item(name,total,owned,0);}
     }
+    static String stockText(Item item){
+        return item.owned+" owned • "+item.available(true)+" available"+(item.used>0?" • "+item.used+" used":"");
+    }
+    static String stockSummary(List<Item> items){
+        long owned=0,available=0,used=0;for(Item item:items){owned+=item.owned;available+=item.available(true);used+=item.used;}
+        return owned+" owned • "+available+" available to add"+(used>0?" • "+used+" used up":"");
+    }
+    static boolean hasUsed(List<Item> items){for(Item item:items)if(item.used>0)return true;return false;}
+    static List<Item> restoreUsed(List<Item> items){List<Item> out=new ArrayList<>();for(Item item:items)out.add(item.restoreUsed());return out;}
     static final class Options {
         final List<String> names=new ArrayList<>();
         final List<Double> weights=new ArrayList<>();
@@ -47,8 +62,15 @@ final class WheelModel {
             o.add(p[0].trim(),removed.contains(i)?0:base,base>0?base:1,i);}
         return o;
     }
-    static Options collection(List<Item> items,boolean add){
-        Options o=new Options();for(int i=0;i<items.size();i++){Item item=items.get(i);long quantity=item.available(add);o.add(item.name,quantity,quantity>0?quantity:item.total,i);}return o;
+    static Options collection(List<Item> items,boolean add){return collection(items,add,true);}
+    static Options collection(List<Item> items,boolean add,boolean returnToStock){
+        Options o=new Options();for(int i=0;i<items.size();i++){
+            Item item=items.get(i);long quantity=item.available(add);
+            // Reusable collections display only items present on this side. Consumable
+            // copies remain visibly grey on Remove once none are owned and some were used.
+            if(quantity==0&&(returnToStock||add||item.used==0))continue;
+            o.add(item.name,quantity,quantity>0?quantity:item.used,i);
+        }return o;
     }
     static Set<Integer> decodeRemoved(String raw){
         Set<Integer> out=new HashSet<>();for(String s:raw.split(","))try{int i=Integer.parseInt(s);if(i>=0&&i<MAX)out.add(i);}catch(NumberFormatException ignored){}return out;
