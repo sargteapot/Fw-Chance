@@ -71,7 +71,7 @@ public final class AlarmSoundService extends Service {
     private boolean valid(String id,Ring r){
         if(r.test)return true;
         JSONObject t=TimerStore.find(TimerStore.timers(this),id);
-        return t!=null&&AlarmPolicy.valid(t.optString("event"),r.event,t.optBoolean("silent"),t.optBoolean("muted"),TimerStore.inHours(t,System.currentTimeMillis()));
+        return t!=null&&AlarmPolicy.valid(t.optString("event"),r.event,t.optBoolean("silent"),t.optBoolean("muted"),TimerStore.inHours(t,System.currentTimeMillis())&&(!TimerStore.runExpired(t,System.currentTimeMillis())||TimerStore.needsAttention(t)||t.optBoolean("failureNotice")));
     }
     private final Runnable tick=()->refresh();
     private void refresh(){

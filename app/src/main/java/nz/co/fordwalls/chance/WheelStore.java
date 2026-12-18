@@ -25,6 +25,7 @@ final class WheelStore {
     static JSONArray read(Context c){return TimerStore.array(TimerStore.prefs(c).getString(KEY,"[]"));}
     static void save(Context c,JSONArray records){
         if(!TimerStore.prefs(c).edit().putString(KEY,records.toString()).commit())throw new IllegalStateException("Could not save wheels");
+        TimerStore.reconcileWheelStops(c,records);
     }
     static JSONObject find(JSONArray records,String id){
         for(int i=0;i<records.length();i++){JSONObject r=records.optJSONObject(i);if(r!=null&&r.optString("id").equals(id))return r;}return null;
@@ -49,6 +50,16 @@ final class WheelStore {
                 Choice w=ready(new Choice(r,true));if(w!=null)groups.add(Collections.singletonList(w));
             }
         }return groups;
+    }
+    /** Only permanently depleting regular wheels can auto-stop a timer. Linked inventory can refill. */
+    static boolean allSelectedFiniteExhausted(JSONArray records,JSONArray configured){
+        Set<String> ids=selectedIds(configured);if(ids.isEmpty())return false;
+        for(String id:ids){
+            JSONObject r=find(records,id);
+            if(r==null||r.optBoolean("collection")||!r.optBoolean("removeWinner"))return false;
+            if(new Choice(r,true).options().ready())return false;
+        }
+        return true;
     }
     static Choice chooseAlarm(JSONArray records,JSONArray configured,Random rng){return WheelAlarmChoice.choose(alarmGroups(records,configured),rng);}
     static List<String> selectionLabels(JSONArray records,JSONArray configured){
