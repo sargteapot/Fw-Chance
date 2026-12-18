@@ -122,3 +122,8 @@ Build seventeen verified: source ad771625add8b1cfb48d50c5059692011a72ed03, CI ru
 - Java 17 source compilation and 189 JVM tests passed (15 new dated schedule cases); signed CI/Hub refresh pending. Device picker and real background delivery checks pending.
 
 - Release v0.1.19-alpha signed and published successfully after Gradle tests/lint/build. Independently verified APK signer/package/version, non-debuggable build, and APK SHA-256 10363624bbb4d000639452bd56ded26f71c93bd1155247d975b344dd735c93b3 matching published asset and signed live Hub catalogue. Catalogue lists builds 20, 19 and 18. Native date picker UI and real alarm timing still need phone validation.
+
+
+## Build 21 — 0.1.20-alpha (19 December 2026)
+- Saved sequences have ordered stages, per-wheel fixed/random spin counts, pick one random eligible entry or run every eligible entry in order. Optional AND conditions match any resolved result of a prior stage, and linked stock by exact item or `{result}` substitution. Stocks are checked live; only linked spins change quantities. Missing/depleted branches are skipped; random choice is not forced alternation. Manual and timer rounds snapshot definition, persist each spin atomically with stock, and keep task timing after final spin. Timer quota spans the entire sequence. Deleting a sequence stops future rounds; in-progress snapshots can finish. Sequence edits affect later rounds. UI includes stage settings, reorder, condition pickers, and resume.
+- Java 17 source compiled and 202 JVM tests passed (13 new sequence cases). CI signing, APK verification, Hub publication and phone UI testing pending.

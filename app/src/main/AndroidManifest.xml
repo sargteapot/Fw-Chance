@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="nz.co.fordwalls.chance" android:versionCode="20" android:versionName="0.1.19-alpha">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="nz.co.fordwalls.chance" android:versionCode="21" android:versionName="0.1.20-alpha">
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>

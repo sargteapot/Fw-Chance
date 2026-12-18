@@ -77,3 +77,11 @@ Start immediately or arm a one-run scheduled local clock start; use Start now to
 
 ### Calendar dates (build 20)
 Scheduled start and specific clock-end controls include calendar dates, initially today in the phone’s local timezone. Existing selections stay saved. A dated start must be in the future, and a dated end must be after the intended start; explicit dates never silently roll to tomorrow. Dated scheduled endpoints are resolved and persisted when armed so process death, delayed alarm delivery, time-zone changes and early starts do not move the endpoint. Use Edit to select new dates before rearming an elapsed dated run. Older time-only schedules retain their next-occurrence behavior until edited; the editor shows their actual armed dates when available and preserves the current draw/cutoff on unrelated edits.
+
+### Conditional wheel sequences (build 21)
+
+- Home → Wheel sequences → New sequence. Add ordered stages, each with one or more existing saved wheels (including Add/Remove directions).
+- Set the stage to randomly choose one eligible wheel, or run all eligible wheels in displayed order. Each wheel has fixed or random spin counts.
+- Add previous-result conditions to route a stage's result to another wheel: e.g. Colour = Red unlocks the Red wheel; Colour = Blue unlocks the Blue wheel. Multiple conditions must all match; multiple spins in a prior stage are matched if any resolved spin has the required label.
+- Stock conditions read the live quantities in a saved linked collection: match the exact item or a pattern like `{result} Skittles` using an earlier stage. Choose available-to-add or currently-owned stock. The condition checks availability; only spins on linked wheels change stock.
+- Start manually, resume after closing, or select Run a wheel sequence in timer settings. Each spin is persisted with shared wheel state; the timer's spin quota covers the entire sequence, its task deadline starts after the final spin, and no eligible wheel means that stage is skipped. Changing a sequence affects future rounds; in-progress runs retain their definition and read live stock.

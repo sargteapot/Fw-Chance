@@ -139,7 +139,7 @@ final class TimerStore {
         long due=RunDuration.nextDue(now,t.optLong("minMs"),t.optLong("maxMs"),t.optBoolean("runLimited")?t.optLong("runEnd"):0,t.optBoolean("runAdaptive"),hours(t),rng);
         put(t,"due",due);put(t,"dueZone",ZoneId.systemDefault().getId());put(t,"generation",UUID.randomUUID().toString());
     }
-    static boolean finiteWheelExhausted(JSONObject t,JSONArray records){return t.optBoolean("wheelMode")&&WheelStore.allSelectedFiniteExhausted(records,t.optJSONArray("wheels"));}
+    static boolean finiteWheelExhausted(JSONObject t,JSONArray records){return t.optBoolean("wheelMode")&&(WheelSequence.enabled(t)?WheelSequence.finiteExhausted(t.optJSONObject("sequenceConfig"),records):WheelStore.allSelectedFiniteExhausted(records,t.optJSONArray("wheels")));}
     static boolean finiteWheelExhausted(Context c,JSONObject t){return finiteWheelExhausted(t,WheelStore.read(c));}
     static void endToolRun(JSONObject t){stopRunning(t);put(t,"toolEnded",true);put(t,"snoozed",false);}
     static void endWheelRun(JSONObject t){stopRunning(t);put(t,"wheelEnded",true);put(t,"snoozed",false);}
@@ -323,6 +323,7 @@ final class TimerStore {
         put(t,"state","running");setDue(t,System.currentTimeMillis(),delay);
     }
     static void clearEvent(Context c,JSONObject t){
+        t.remove("sequenceRun");
         AlarmSoundService.stop(c,t.optString("id"));cancelNotice(c,t);put(t,"event","");put(t,"pendingWheel","");put(t,"spinsLeft",0); c.getSystemService(NotificationManager.class).cancel(t.optString("id"),1);
     }
     static void restore(Context c,boolean boot){
@@ -364,6 +365,7 @@ final class TimerStore {
         if(!t.optBoolean("quota"))return false;
         try{
             long max=t.optLong("quotaMax"),used=t.optLong("quotaUsed");boolean refill=t.optBoolean("quotaRefill"),partial=t.optBoolean("quotaPartial",true);
+            if(WheelSequence.enabled(t))return !WheelSequence.quotaCanDraw(t.optJSONObject("sequenceConfig"),max-used,partial);
             if(t.optBoolean("wheelMode"))return !Quota.canDraw(max,used,t.optInt("spinMin",1),t.optInt("spinMax",1),false,partial);
             if(used>=max&&!refill)return true;
             if(t.optBoolean("number")&&Quota.canDraw(max,used,t.optLong("low"),t.optLong("high"),refill,partial))return false;
@@ -521,6 +523,16 @@ final class TimerStore {
         if(stopDepletedRunning(c,t,WheelStore.read(c))){save(c,list);return;}
         if(!t.optBoolean("snoozed")&&TimerTool.exhausted(t)){endToolRun(t);save(c,list);return;}
         if(!t.optBoolean("snoozed")&&quotaExhausted(t)){stopRunning(t);save(c,list);return;}
+        if(WheelSequence.enabled(t)&&!t.optBoolean("snoozed")){
+            JSONArray records=WheelStore.read(c);JSONObject run=WheelSequence.begin(t.optJSONObject("sequenceConfig"),records,WheelSequence.quota(t),WheelSequence.partial(t),Chance.RNG);
+            if(run.optBoolean("done")){
+                put(t,"result",WheelSequence.summary(run));put(t,"event",UUID.randomUUID().toString());put(t,"successNotice",true);put(t,"failureNotice",false);put(t,"muted",true);
+                repeatOrStop(t,records);save(c,list);schedule(c,t);history(c,t.optString("name"),t.optString("result"));notifyAlert(c,t);return;
+            }
+            put(t,"sequenceRun",run);syncSequence(t,run);put(t,"state","wheel");put(t,"due",0);put(t,"spinResults","");put(t,"spinNames",new JSONArray());put(t,"event",UUID.randomUUID().toString());
+            put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",false);put(t,"lastAlarmAt",now);
+            save(c,list);ringAlert(c,t);return;
+        }
         if(t.optBoolean("wheelMode")&&!t.optBoolean("snoozed")){
             JSONArray records=WheelStore.read(c);WheelStore.Choice w=WheelStore.chooseAlarm(records,t.optJSONArray("wheels"),Chance.RNG);
             if(w==null){
@@ -540,7 +552,12 @@ final class TimerStore {
         beginResult(t,value,false,WheelStore.read(c));put(t,"lastAlarmAt",now);
         save(c,list);schedule(c,t);if(!snoozed)history(c,t.optString("name"),value);ringAlert(c,t);
     }
+    static void syncSequence(JSONObject t,JSONObject run){
+        for(String key:new String[]{"pendingWheel","wheelName","spinsLeft"})put(t,key,run.opt(key));
+        put(t,"result","Spin "+run.optString("wheelName")+" • "+run.optInt("spinsLeft")+" remaining • "+WheelSequence.position(run));
+    }
     static void beginResult(JSONObject t,String value,boolean muted,JSONArray records){
+        t.remove("sequenceRun");
         put(t,"snoozed",false);put(t,"result",value);put(t,"event",UUID.randomUUID().toString());
         put(t,"failureNotice",false);put(t,"successNotice",false);put(t,"muted",muted);
         put(t,"pendingWheel","");put(t,"spinsLeft",0);
@@ -557,19 +574,25 @@ final class TimerStore {
         JSONArray records=WheelStore.read(c);WheelStore.Choice w=WheelStore.choice(records,t.optString("pendingWheel"));
         if(w==null||!w.options().ready())throw new IllegalArgumentException("No eligible options remain. Finish the round.");
         if(t.optBoolean("quota")&&t.optLong("quotaUsed")>=t.optLong("quotaMax"))throw new IllegalArgumentException("Spin quota reached");
-        WheelStore.Spin spin=WheelStore.spin(w,Chance.RNG);
-        if(t.optBoolean("quota"))put(t,"quotaUsed",t.optLong("quotaUsed")+1);
-        int left=t.optInt("spinsLeft")-1;
+        JSONObject run=t.optJSONObject("sequenceRun");
         boolean keepRing=t.optBoolean("strictRing")&&!t.optBoolean("muted")&&!t.optBoolean("silent");
+        WheelStore.Spin spin=run==null?WheelStore.spin(w,Chance.RNG):WheelSequence.spin(run,records,WheelSequence.quota(t),WheelSequence.partial(t),Chance.RNG);
+        if(t.optBoolean("quota"))put(t,"quotaUsed",t.optLong("quotaUsed")+1);
+        if(run!=null){
+            if(run.optBoolean("done"))beginResult(t,WheelSequence.summary(run),!keepRing,records);
+            else {syncSequence(t,run);put(t,"muted",!keepRing);}
+        }else{
+        int left=t.optInt("spinsLeft")-1;
         WheelRoundSummary.record(t,spin);String results=t.optString("spinResults");results+=(results.isEmpty()?"":"\n")+spin.result;put(t,"spinResults",results);
         if(left>0&&w.options().ready()&&(!t.optBoolean("quota")||t.optLong("quotaUsed")<t.optLong("quotaMax"))){
             put(t,"spinsLeft",left);put(t,"muted",!keepRing);put(t,"result","Spin "+w.name+" • "+left+" remaining");
         }else beginResult(t,WheelRoundSummary.finish(t,records),!keepRing,records);
+        }
         JSONArray timers=new JSONArray();for(JSONObject timer:list)timers.put(timer);
         if(!prefs(c).edit().putString("timers",timers.toString()).putString(WheelStore.KEY,records.toString()).commit())throw new IllegalStateException("Could not save spin");
         reconcileWheelStops(c,records);
         if(!keepRing||!needsAttention(t))AlarmSoundService.stop(c,id);
-        cancelNotice(c,t);schedule(c,t);history(c,t.optString("name")+" — "+w.name,spin.result);
+        cancelNotice(c,t);schedule(c,t);history(c,t.optString("name")+" — "+w.name,spin.result);if(run!=null&&run.optBoolean("done"))history(c,t.optString("name"),WheelSequence.summary(run));
         c.getSystemService(NotificationManager.class).cancel(id,1);if(keepRing&&needsAttention(t))ringAlert(c,t);else notifyAlert(c,t);return spin;
     }
     static void command(Context c,String id,String event,String command){
@@ -585,6 +608,20 @@ final class TimerStore {
             return;
         }
         if("wheel".equals(state)){
+            JSONObject run=t.optJSONObject("sequenceRun");
+            if(run!=null&&("skipSequenceWheel".equals(command)||"skip".equals(command)||"finishWheel".equals(command))){
+                JSONArray records=WheelStore.read(c);boolean keepRing=t.optBoolean("strictRing")&&!t.optBoolean("muted")&&!t.optBoolean("silent");
+                if("skipSequenceWheel".equals(command))WheelSequence.skip(run,records,WheelSequence.quota(t),WheelSequence.partial(t),Chance.RNG);else WheelSequence.finish(run);
+                if(run.optBoolean("done")){
+                    String summary=WheelSequence.summary(run);
+                    if(run.optInt("total")>0)beginResult(t,summary,!keepRing,records);
+                    else {clearEvent(c,t);put(t,"result",summary);repeatOrStop(t,records);}
+                    history(c,t.optString("name"),summary);
+                }else {syncSequence(t,run);put(t,"muted",!keepRing);}
+                if(!keepRing||!needsAttention(t))AlarmSoundService.stop(c,id);
+                cancelNotice(c,t);save(c,list);schedule(c,t);c.getSystemService(NotificationManager.class).cancel(id,1);
+                if(keepRing&&needsAttention(t))ringAlert(c,t);else if(!t.optString("event").isEmpty())notifyAlert(c,t);return;
+            }
             if("skip".equals(command)||"finishWheel".equals(command)){
                 String results=t.optString("spinResults");
                 boolean keepRing=t.optBoolean("strictRing")&&!t.optBoolean("muted")&&!t.optBoolean("silent");

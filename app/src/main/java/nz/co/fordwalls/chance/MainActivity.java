@@ -29,7 +29,7 @@ import java.math.BigDecimal;
 public class MainActivity extends Activity {
     private final int BG=0xff101925, CARD=0xff19283a, TEXT=0xfff4f7ff, MUTED=0xffaabbd0, FIELD=0xff101c2a, SECONDARY=0xff2a3d52;
     private int accent=0xff62b9ff;
-    private static final int WHEEL_RANDOM=3,WHEEL_SPECIFIC=4,OTHER_TOOL=5;
+    private static final int WHEEL_RANDOM=3,WHEEL_SPECIFIC=4,OTHER_TOOL=5,WHEEL_SEQUENCE=6;
     private LinearLayout root,content,nav;
     private String screen="Home";
     private String alarmTimerId="",alarmEvent="",savedWheelId="",taskId="",taskEvent="",seenAlarmEvent="";
@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     private void openAlarmWheel(String id,String event){alarmTimerId=id;alarmEvent=event;seenAlarmEvent=event;show("Alarm wheel");}
     @Override protected void onResume(){super.onResume();visible=true;TimerStore.restore(this,false);if(!maybeFocusAlarm(TimerStore.timers(this),true)&&("Timers".equals(screen)||"Settings".equals(screen)||"Saved wheels".equals(screen)||"Saved spin".equals(screen)))show(screen);handler.removeCallbacks(ticker);handler.post(ticker);}
     @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);super.onPause();}
-    @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
+    @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Edit sequence".equals(screen)||"Sequence run".equals(screen))show("Wheel sequences");else if("Wheel sequences".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private android.content.SharedPreferences prefs(){return TimerStore.prefs(this);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
             case "Home":home();break;case "Timers":timersPage();break;case "History":historyPage();break;case "Settings":settingsPage();break;
             case "Number":numberTool();break;case "Dice":diceTool();break;case "Wheel":wheelTool();break;
             case "Alarm":alarmPage();break;case "Task":taskPage();break;case "Outcome":outcomePage();break;case "Task history":taskHistoryPage();break;
-            case "Saved wheels":savedWheelsPage();break;case "Saved spin":savedSpinPage();break;case "Alarm wheel":alarmWheelPage();break;
+            case "Wheel sequences":sequencesPage();break;case "Sequence run":manualSequencePage();break;case "Saved wheels":savedWheelsPage();break;case "Saved spin":savedSpinPage();break;case "Alarm wheel":alarmWheelPage();break;
             case "Picker":pickerTool();break;case "Shuffle":listTool("Shuffle");break;case "Teams":listTool("Teams");break;
             case "Coin":coinTool();break;case "Colours":colourTool();break;case "Cards":cardTool();break;
         }
@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
         hero.addView(text("Random timers",24,TEXT,true));space(hero,6);
         int active=0;for(JSONObject t:TimerStore.timers(this))if("running".equals(t.optString("state"))||"waiting".equals(t.optString("state"))||"task".equals(t.optString("state"))||"wheel".equals(t.optString("state")))active++;
         hero.addView(text(active+" active • Works in the background",14,MUTED,false));action(hero,"Manage timers",()->show("Timers"));
-        String[][] items={{"#","Number","Any range"},{"⚄","Dice","Roll dice"},{"◉","Wheel","Spin the wheel"},{"✓","Picker","Pick an item"},{"◒","Coin","Heads or tails"},{"↝","Shuffle","Random order"},{"♟","Teams","Make groups"},{"◈","Colours","Palettes"},{"♠","Cards","Draw cards"}};
+        String[][] items={{"#","Number","Any range"},{"⚄","Dice","Roll dice"},{"◉","Wheel","Spin the wheel"},{"✓","Picker","Pick an item"},{"◒","Coin","Heads or tails"},{"↝","Shuffle","Random order"},{"♟","Teams","Make groups"},{"◈","Colours","Palettes"},{"♠","Cards","Draw cards"},{"◉","Wheel sequences","Chain saved wheels"}};
         for(int i=0;i<items.length;i+=2){
             LinearLayout rr=row();rr.setGravity(Gravity.TOP);content.addView(rr);for(int j=i;j<Math.min(i+2,items.length);j++){
                 String[] item=items[j];LinearLayout tile=col();tile.setPadding(dp(16),dp(15),dp(16),dp(15));tile.setBackground(ripple(CARD,18));
@@ -367,7 +367,7 @@ public class MainActivity extends Activity {
             if(t.optBoolean("scheduledStart")&&!"scheduled".equals(state))c.addView(text("Scheduled start: "+configuredClock(t,"startDate","startMinute",420),13,MUTED,false));
             if(t.optBoolean("runLimited")){long min=t.optLong("runMinMs"),max=t.optLong("runMaxMs");space(c,4);c.addView(text((TimerStore.clockEnd(t)?"Ends at "+runEndClockLabel(t):"Run duration: "+duration(min)+(min==max?"":" – "+duration(max)))+(t.optBoolean("runAdaptive")?" • Adaptive":"")+(t.optBoolean("runFinalAlert")?" • Final alarm":""),13,MUTED,false));TextView run=text(runStatus(t),14,accent,true);c.addView(run);runViews.put(id,run);}
             if(TimerTool.enabled(t)){space(c,4);c.addView(text("Tool: "+AlarmTools.LABELS[AlarmTools.index(TimerTool.type(t))],14,MUTED,false));if(TimerTool.finite(t))c.addView(text("Remaining: "+TimerTool.available(t),14,MUTED,false));}
-            if(t.optBoolean("wheelMode")){space(c,4);c.addView(text((t.optBoolean("wheelSpecific")?"Specific wheel: ":"Random wheels: ")+WheelStore.selectionSummary(WheelStore.read(this),t.optJSONArray("wheels")),14,MUTED,false));}
+            if(WheelSequence.enabled(t)){space(c,4);c.addView(text("Sequence: "+WheelSequence.title(t),14,MUTED,false));}else if(t.optBoolean("wheelMode")){space(c,4);c.addView(text((t.optBoolean("wheelSpecific")?"Specific wheel: ":"Random wheels: ")+WheelStore.selectionSummary(WheelStore.read(this),t.optJSONArray("wheels")),14,MUTED,false));}
             if(t.optBoolean("activeHours")){space(c,4);c.addView(text(scheduleSummary(t),13,MUTED,false));}
             if(t.optBoolean("limit")){space(c,4);c.addView(text(TimerStore.balanceSummary(t),15,accent,true));}
             if(t.optBoolean("quota")){space(c,4);c.addView(text(TimerStore.quotaSummary(t),15,accent,true));}
@@ -707,7 +707,7 @@ public class MainActivity extends Activity {
         ScheduleEditor scheduleEditor=new ScheduleEditor(availability,t);
         LinearLayout q=card(content);heading(q,"What to do","");
         String routineText=t.optString("routine");ArrayList<String> migrated=new ArrayList<>();for(String s:routineText.split("\\r?\\n"))if(!s.trim().isEmpty())migrated.add(Templates.legacyRoutine(s.trim()));
-        RadioGroup resultMode=options(q,new String[]{"Reminder only","Random number","Choose a random task","Choose a random wheel","Use a specific wheel","Use another random tool"},TimerTool.enabled(t)?OTHER_TOOL:t.optBoolean("wheelMode")?(t.optBoolean("wheelSpecific")?WHEEL_SPECIFIC:WHEEL_RANDOM):!routineText.trim().isEmpty()?2:t.optBoolean("number",false)?1:0);
+        RadioGroup resultMode=options(q,new String[]{"Reminder only","Random number","Choose a random task","Choose a random wheel","Use a specific wheel","Use another random tool","Run a wheel sequence"},WheelSequence.enabled(t)?WHEEL_SEQUENCE:TimerTool.enabled(t)?OTHER_TOOL:t.optBoolean("wheelMode")?(t.optBoolean("wheelSpecific")?WHEEL_SPECIFIC:WHEEL_RANDOM):!routineText.trim().isEmpty()?2:t.optBoolean("number",false)?1:0);
         LinearLayout numberPanel=col();q.addView(numberPanel);
         EditText label=str(numberPanel,"Label (e.g. candies next round)",t.optString("label",""));signHint(numberPanel);
         EditText low=signedNum(numberPanel,"Minimum",t.optString("low","1")),high=signedNum(numberPanel,"Maximum",t.optString("high","10"));
@@ -738,7 +738,13 @@ public class MainActivity extends Activity {
         Runnable spinVisibility=()->spinMax.setVisibility(selected(spinMode)==1?View.VISIBLE:View.GONE);spinMode.setOnCheckedChangeListener((g,id)->spinVisibility.run());spinVisibility.run();
         wheelPanel.addView(text("Each spin is saved. The completion deadline starts after the final spin. Finite ordinary wheels stop when exhausted; linked collections can refill.",13,MUTED,false));
         LinearLayout otherToolPanel=col();q.addView(otherToolPanel);ToolEditor toolEditor=new ToolEditor(otherToolPanel,t);
-        Runnable resultVisibility=()->{otherToolPanel.setVisibility(selected(resultMode)==OTHER_TOOL?View.VISIBLE:View.GONE);numberPanel.setVisibility(selected(resultMode)==1?View.VISIBLE:View.GONE);taskList.setVisibility(selected(resultMode)==2?View.VISIBLE:View.GONE);wheelPanel.setVisibility(selected(resultMode)==WHEEL_RANDOM||selected(resultMode)==WHEEL_SPECIFIC?View.VISIBLE:View.GONE);randomWheels.setVisibility(selected(resultMode)==WHEEL_RANDOM?View.VISIBLE:View.GONE);specificWheel.setVisibility(selected(resultMode)==WHEEL_SPECIFIC?View.VISIBLE:View.GONE);};resultMode.setOnCheckedChangeListener((g,id)->resultVisibility.run());resultVisibility.run();
+        LinearLayout sequencePanel=col();q.addView(sequencePanel);
+        List<JSONObject> sequences=WheelSequence.rows(WheelSequence.read(this));
+        List<String> sequenceLabels=new ArrayList<>();sequenceLabels.add("Choose a saved sequence");int sequenceIndex=0;
+        for(JSONObject seq:sequences){sequenceLabels.add(seq.optString("name"));if(seq.optString("id").equals(t.optString("sequenceId")))sequenceIndex=sequenceLabels.size()-1;}
+        Spinner sequenceChoice=choice(sequencePanel,"Sequence",sequenceLabels.toArray(new String[0]),sequenceIndex);
+        sequencePanel.addView(text(sequences.isEmpty()?"Create a sequence in Home → Wheel sequences first.":"Each stage uses its own spin count and unlock conditions. The task deadline begins after the entire sequence.",14,MUTED,false));
+        Runnable resultVisibility=()->{sequencePanel.setVisibility(selected(resultMode)==WHEEL_SEQUENCE?View.VISIBLE:View.GONE);otherToolPanel.setVisibility(selected(resultMode)==OTHER_TOOL?View.VISIBLE:View.GONE);numberPanel.setVisibility(selected(resultMode)==1?View.VISIBLE:View.GONE);taskList.setVisibility(selected(resultMode)==2?View.VISIBLE:View.GONE);wheelPanel.setVisibility(selected(resultMode)==WHEEL_RANDOM||selected(resultMode)==WHEEL_SPECIFIC?View.VISIBLE:View.GONE);randomWheels.setVisibility(selected(resultMode)==WHEEL_RANDOM?View.VISIBLE:View.GONE);specificWheel.setVisibility(selected(resultMode)==WHEEL_SPECIFIC?View.VISIBLE:View.GONE);};resultMode.setOnCheckedChangeListener((g,id)->resultVisibility.run());resultVisibility.run();
         LinearLayout limitCard=card(content);heading(limitCard,"Limit mode","");
         CheckBox limit=check(limitCard,"Limit running total",t.optBoolean("limit"));
         LinearLayout limitPanel=col();limitCard.addView(limitPanel);
@@ -781,7 +787,7 @@ public class MainActivity extends Activity {
             if(val(name).isEmpty())throw new IllegalArgumentException("Enter a timer name");
             Templates.validate(val(name));if((Templates.hasTracked(val(name))||Templates.hasQuota(val(name))))throw new IllegalArgumentException("Use tracked ranges in task or consequence text, not the timer name");long[] times=interval.values();long lo=0,hi=0;
             int mode=selected(resultMode);String tasks=mode==2?routine.raw():"";
-            JSONArray chosenWheels=new JSONArray();long minSpins=1,maxSpins=1;boolean isWheel=mode==WHEEL_RANDOM||mode==WHEEL_SPECIFIC;if(mode==WHEEL_RANDOM){
+            JSONArray chosenWheels=new JSONArray();long minSpins=1,maxSpins=1;boolean isWheel=mode==WHEEL_RANDOM||mode==WHEEL_SPECIFIC||mode==WHEEL_SEQUENCE;if(mode==WHEEL_RANDOM){
                 for(int k=0;k<wheelChecks.size();k++)if(wheelChecks.get(k).isChecked())chosenWheels.put(regularIds.get(k));
                 for(int k=0;k<collectionModes.size();k++){int direction=collectionModes.get(k).getSelectedItemPosition();if(direction!=WheelAlarmChoice.OFF)chosenWheels.put(WheelAlarmChoice.id(collectionIds.get(k),direction));}
                 if(chosenWheels.length()==0)throw new IllegalArgumentException("Select at least one saved wheel");
@@ -789,7 +795,12 @@ public class MainActivity extends Activity {
                 int index=targetWheel.getSelectedItemPosition()-1;if(index<0||index>=targets.size())throw new IllegalArgumentException("Choose a specific saved wheel");
                 chosenWheels=WheelStore.specificSelection(WheelStore.read(this),targets.get(index).id);
             }
-            if(isWheel){
+            JSONObject chosenSequence=null;
+            if(mode==WHEEL_SEQUENCE){
+                int index=sequenceChoice.getSelectedItemPosition()-1;if(index<0||index>=sequences.size())throw new IllegalArgumentException("Choose a saved sequence");
+                chosenSequence=WheelSequence.definition(this,sequences.get(index).optString("id"));if(chosenSequence==null)throw new IllegalArgumentException("This sequence was deleted");
+            }
+            if(isWheel&&mode!=WHEEL_SEQUENCE){
                 minSpins=number(spinMin,1,100);maxSpins=selected(spinMode)==0?minSpins:number(spinMax,1,100);
                 if(minSpins>maxSpins)throw new IllegalArgumentException("Minimum spins exceeds maximum");
             }
@@ -810,6 +821,7 @@ public class MainActivity extends Activity {
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
             TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",isWheel);TimerStore.put(item,"wheelSpecific",mode==WHEEL_SPECIFIC);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"strictRing",strict.isChecked()&&!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked()));TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskHidden",taskHidden.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
+            if(chosenSequence!=null){TimerStore.put(item,"sequenceId",chosenSequence.optString("id"));TimerStore.put(item,"sequenceConfig",chosenSequence);}
             TimerStore.put(item,"scheduledStart",scheduledStart.isChecked());TimerStore.put(item,"startMinute",startMinute[0]);TimerStore.put(item,"startDate",scheduledStart.isChecked()?startDate[0].toString():"");
             TimerStore.put(item,"runLimited",selected(runEndMode)!=0);TimerStore.put(item,"runClockEnd",selected(runEndMode)==2);TimerStore.put(item,"endMinute",endMinute[0]);TimerStore.put(item,"endDate",selected(runEndMode)==2?endDate[0].toString():"");TimerStore.put(item,"runMinMs",runTimes[0]);TimerStore.put(item,"runMaxMs",runTimes[1]);TimerStore.put(item,"runAdaptive",adaptive.isChecked());TimerStore.put(item,"runFinalAlert",finalAlarm.isChecked());
             JSONObject current=TimerStore.find(list,id);
@@ -992,7 +1004,7 @@ public class MainActivity extends Activity {
     }
     private WheelModel.Options draftOptions(String raw,Set<Integer> removed){try{return WheelModel.regular(raw,removed);}catch(IllegalArgumentException e){return new WheelModel.Options();}}
     private void wheelTool(){
-        heading(content,"Spin the wheel","Grey options cannot win. Reset removed options to reuse the wheel.");action(content,"Saved wheels & linked collections",()->show("Saved wheels"));space(content,12);LinearLayout c=card(content);
+        heading(content,"Spin the wheel","Grey options cannot win. Reset removed options to reuse the wheel.");action(content,"Saved wheels & linked collections",()->show("Saved wheels"));secondary(content,"Wheel sequences",()->show("Wheel sequences"));space(content,12);LinearLayout c=card(content);
         EntryEditor entries=new EntryEditor(c,saved("wheel.entries","Option A\nOption B\nOption C"),"option",false,true,100);
         Set<Integer> removed=WheelModel.decodeRemoved(saved("wheel.removed",""));entries.grey=removed::contains;entries.render();
         c.addView(text("Editing the options resets their removed state.",13,MUTED,false));
@@ -1025,6 +1037,7 @@ public class MainActivity extends Activity {
     }
     private void savedWheelsPage(){
         heading(content,"Saved wheels","Use a saved wheel directly or include it in a random timer.");
+        action(content,"Wheel sequences",()->show("Wheel sequences"));space(content,8);
         LinearLayout actions=row();content.addView(actions);weight(actions,button("+ New wheel",true,()->editSavedWheel(null)));spaceHorizontal(actions);weight(actions,button("+ Linked collection",false,()->editCollection(null)));space(content,12);
         JSONArray a=WheelStore.read(this);
         if(a.length()==0){LinearLayout c=card(content);c.addView(text("No saved wheels yet",18,TEXT,true));c.addView(text("A linked collection automatically creates an Add wheel and a Remove wheel from the same quantities.",14,MUTED,false));}
@@ -1043,6 +1056,168 @@ public class MainActivity extends Activity {
             LinearLayout tools=row();space(c,8);c.addView(tools);weight(tools,button("Edit",false,()->{if(linked)editCollection(r);else editSavedWheel(r);}));spaceHorizontal(tools);
             weight(tools,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete "+r.optString("name")+"?").setMessage("Timers will skip this wheel after deletion.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{WheelStore.delete(this,r.optString("id"));show("Saved wheels");}).show()));
         }
+    }
+    private void sequencesPage(){
+        heading(content,"Wheel sequences","Spin wheels in order. Earlier results can unlock different wheels.");
+        JSONObject run=WheelSequence.manual(this);
+        if(run!=null&&!run.optBoolean("done"))action(content,"Resume "+run.optString("name"),()->show("Sequence run"));
+        action(content,"+ New sequence",()->editSequence(null));secondary(content,"Manage saved wheels",()->show("Saved wheels"));space(content,12);
+        for(JSONObject cfg:WheelSequence.rows(WheelSequence.read(this))){
+            LinearLayout c=card(content);c.addView(text(cfg.optString("name"),21,TEXT,true));
+            List<JSONObject> stages=WheelSequence.rows(WheelSequence.arr(cfg,"stages"));List<String> names=new ArrayList<>();
+            for(int i=0;i<stages.size();i++)names.add(WheelSequence.stageName(stages.get(i),i));
+            c.addView(text(String.join(" → ",names),14,MUTED,false));
+            action(c,"Start sequence",()->startSequence(cfg));
+            LinearLayout actions=row();space(c,8);c.addView(actions);weight(actions,button("Edit",false,()->editSequence(cfg)));spaceHorizontal(actions);
+            weight(actions,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete sequence?").setMessage("Future timer rounds using this sequence will stop. An already open round can finish.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,b)->{WheelSequence.delete(this,cfg.optString("id"));show("Wheel sequences");}).show()));
+        }
+        if(run!=null&&run.optBoolean("done"))secondary(content,"View last sequence result",()->show("Sequence run"));
+    }
+    private void startSequence(JSONObject cfg){
+        Runnable start=()->{JSONArray records=WheelStore.read(this);WheelSequence.saveManual(this,WheelSequence.begin(cfg,records,Long.MAX_VALUE,true,Chance.RNG),records);show("Sequence run");};
+        JSONObject old=WheelSequence.manual(this);
+        if(old!=null&&!old.optBoolean("done"))new AlertDialog.Builder(this).setTitle("Sequence in progress").setMessage("Starting a new sequence ends the previous run. Its completed spins and stock changes are kept.").setNegativeButton("Cancel",null).setNeutralButton("Resume",(d,b)->show("Sequence run")).setPositiveButton("Start new",(d,b)->start.run()).show();else start.run();
+    }
+    private void manualSequencePage(){
+        JSONObject run=WheelSequence.manual(this);if(run==null){heading(content,"No sequence in progress","Choose a saved sequence to start.");action(content,"Wheel sequences",()->show("Wheel sequences"));return;}
+        if(run.optBoolean("done")){
+            heading(content,"Sequence complete",run.optString("name"));LinearLayout c=card(content);TextView summary=text(WheelSequence.summary(run),20,TEXT,true);summary.setGravity(Gravity.CENTER);c.addView(summary);
+            action(c,"Copy result",()->copy(WheelSequence.summary(run)));secondary(c,"Back to sequences",()->show("Wheel sequences"));return;
+        }
+        JSONArray records=WheelStore.read(this);WheelStore.Choice w=WheelStore.choice(records,run.optString("pendingWheel"));
+        heading(content,run.optString("wheelName"),run.optString("name")+" • "+WheelSequence.position(run)+" • "+run.optInt("spinsLeft")+" spins left");
+        LinearLayout c=card(content);WheelView wheel=wheelPreview(c,w==null?new WheelModel.Options():w.options());
+        TextView outcome=text(WheelSequence.summary(run),20,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
+        Button spin=button("Spin",true,()->{});c.addView(spin);spin.setEnabled(WheelSequence.canSpin(run,records,Long.MAX_VALUE));
+        Button skip=button("Skip this wheel",false,()->{JSONObject fresh=WheelSequence.manual(this);if(!sameSequenceRun(run,fresh))return;JSONArray a=WheelStore.read(this);WheelSequence.skip(fresh,a,Long.MAX_VALUE,true,Chance.RNG);saveManualSequence(fresh,a);show("Sequence run");});space(c,8);c.addView(skip);
+        Button finish=button("Finish sequence",false,()->{JSONObject fresh=WheelSequence.manual(this);if(!sameSequenceRun(run,fresh))return;WheelSequence.finish(fresh);saveManualSequence(fresh,WheelStore.read(this));show("Sequence run");});space(c,8);c.addView(finish);
+        if(!spin.isEnabled())c.addView(text("No eligible options remain. Skip this wheel to continue.",14,MUTED,false));
+        Button next=button("Continue",true,()->show("Sequence run"));next.setVisibility(View.GONE);c.addView(next);
+        spin.setOnClickListener(v->{try{
+            JSONObject fresh=WheelSequence.manual(this);if(!sameSequenceRun(run,fresh))throw new IllegalArgumentException("This sequence has moved on");
+            JSONArray a=WheelStore.read(this);String wheelName=fresh.optString("wheelName");WheelStore.Spin draw=WheelSequence.spin(fresh,a,Long.MAX_VALUE,true,Chance.RNG);
+            saveManualSequence(fresh,a);TimerStore.history(this,run.optString("name")+" — "+wheelName,draw.result);
+            spin.setEnabled(false);skip.setEnabled(false);finish.setEnabled(false);
+            animateSpin(wheel,draw,()->{outcome.setText(draw.label);boolean changed=fresh.optInt("stageIndex")!=run.optInt("stageIndex")||fresh.optInt("queueIndex")!=run.optInt("queueIndex");
+                next.setText(fresh.optBoolean("done")?"View results":changed?"Next wheel: "+fresh.optString("wheelName"):"Next spin ("+fresh.optInt("spinsLeft")+" left)");
+                next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);skip.setVisibility(View.GONE);finish.setVisibility(View.GONE);});
+        }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());show("Sequence run");}});
+    }
+    private boolean sameSequenceRun(JSONObject expected,JSONObject fresh){return fresh!=null&&!fresh.optBoolean("done")&&expected.optString("session").equals(fresh.optString("session"))&&expected.optInt("total")==fresh.optInt("total")&&expected.optInt("stageIndex")==fresh.optInt("stageIndex")&&expected.optInt("queueIndex")==fresh.optInt("queueIndex");}
+    private void saveManualSequence(JSONObject run,JSONArray records){WheelSequence.saveManual(this,run,records);if(run.optBoolean("done"))TimerStore.history(this,run.optString("name"),WheelSequence.summary(run));}
+    private void editSequence(JSONObject original){
+        if(WheelStore.alarmTargets(WheelStore.read(this)).isEmpty()){error("Create saved wheels before building a sequence");show("Saved wheels");return;}
+        show("Edit sequence");heading(content,original==null?"New wheel sequence":"Edit wheel sequence","");
+        LinearLayout details=card(content);EditText name=str(details,"Sequence name",original==null?"":original.optString("name"));
+        List<JSONObject> stages=original==null?new ArrayList<>():WheelSequence.rows(WheelSequence.arr(WheelSequence.copy(original),"stages"));
+        LinearLayout list=col();content.addView(list);Runnable[] render=new Runnable[1];
+        render[0]=()->{
+            list.removeAllViews();
+            for(int i=0;i<stages.size();i++){
+                final int index=i;JSONObject stage=stages.get(i);
+                LinearLayout c=card(list);c.addView(text((i+1)+". "+WheelSequence.stageName(stage,i),20,TEXT,true));
+                c.addView(text(stage.optBoolean("all")?"Run every unlocked wheel in order":"Randomly choose one unlocked wheel",14,MUTED,false));
+                LinearLayout controls=row();space(c,6);c.addView(controls);weight(controls,button("Settings",false,()->stageSettings(stage,render[0])));spaceHorizontal(controls);
+                Button up=button("↑",false,()->{Collections.swap(stages,index,index-1);render[0].run();});up.setEnabled(i>0);up.setContentDescription("Move stage up");weight(controls,up);spaceHorizontal(controls);
+                Button down=button("↓",false,()->{Collections.swap(stages,index,index+1);render[0].run();});down.setEnabled(i+1<stages.size());down.setContentDescription("Move stage down");weight(controls,down);spaceHorizontal(controls);
+                weight(controls,button("×",false,()->new AlertDialog.Builder(this).setTitle("Delete stage?").setMessage("Conditions referring to this stage must be updated before saving.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,b)->{stages.remove(index);render[0].run();}).show()));
+                List<JSONObject> candidates=WheelSequence.rows(WheelSequence.arr(stage,"choices"));List<JSONObject> prior=new ArrayList<>(stages.subList(0,index));
+                for(int j=0;j<candidates.size();j++){
+                    final int n=j;JSONObject candidate=candidates.get(j);LinearLayout entry=col();entry.setPadding(dp(12),dp(10),dp(12),dp(10));entry.setBackground(bg(FIELD,12));space(c,8);c.addView(entry);
+                    entry.addView(text(sequenceTargetLabel(candidate.optString("target"),candidate.optString("label")),17,TEXT,true));
+                    int min=candidate.optInt("min",1),max=candidate.optInt("max",1);
+                    entry.addView(text((min==max?Integer.toString(min):min+"–"+max)+" spins",13,MUTED,false));
+                    List<JSONObject> rules=WheelSequence.rows(WheelSequence.arr(candidate,"rules"));
+                    if(rules.isEmpty())entry.addView(text("Always eligible if wheel has stock",13,MUTED,false));
+                    else for(JSONObject rule:rules)entry.addView(text("If "+sequenceRuleLabel(rule,stages),13,accent,false));
+                    LinearLayout buttons=row();entry.addView(buttons);
+                    weight(buttons,button("Edit",false,()->sequenceChoiceDialog(candidate,prior,chosen->{candidates.set(n,chosen);TimerStore.put(stage,"choices",WheelSequence.json(candidates));render[0].run();})));spaceHorizontal(buttons);
+                    if(stage.optBoolean("all")&&n>0){weight(buttons,button("↑",false,()->{Collections.swap(candidates,n,n-1);TimerStore.put(stage,"choices",WheelSequence.json(candidates));render[0].run();}));spaceHorizontal(buttons);}
+                    if(stage.optBoolean("all")&&n+1<candidates.size()){weight(buttons,button("↓",false,()->{Collections.swap(candidates,n,n+1);TimerStore.put(stage,"choices",WheelSequence.json(candidates));render[0].run();}));spaceHorizontal(buttons);}
+                    weight(buttons,button("×",false,()->{candidates.remove(n);TimerStore.put(stage,"choices",WheelSequence.json(candidates));render[0].run();}));
+                }
+                if(candidates.size()<WheelSequence.MAX_CHOICES)secondary(c,"+ Add wheel",()->sequenceChoiceDialog(null,prior,chosen->{candidates.add(chosen);TimerStore.put(stage,"choices",WheelSequence.json(candidates));render[0].run();}));
+            }
+        };
+        render[0].run();
+        secondary(content,"+ Add stage",()->{if(stages.size()>=WheelSequence.MAX_STAGES)throw new IllegalArgumentException("Maximum 20 stages");stages.add(WheelSequence.stage());render[0].run();});
+        action(content,"Save sequence",()->{
+            JSONObject cfg=WheelSequence.obj("id",original==null?UUID.randomUUID().toString():original.optString("id"),"name",val(name),"stages",WheelSequence.json(stages));
+            WheelSequence.saveDefinition(this,cfg);show("Wheel sequences");
+        });
+    }
+    private LinearLayout sequenceDialogBody(){LinearLayout body=col();body.setPadding(dp(20),dp(12),dp(20),dp(12));return body;}
+    private AlertDialog sequenceDialog(String title,LinearLayout body,Runnable save){
+        ScrollView scroll=new ScrollView(this);scroll.addView(body);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        d.show();styleEditorDialog(d);d.getButton(-1).setOnClickListener(v->{try{save.run();d.dismiss();}catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}});return d;
+    }
+    private void stageSettings(JSONObject stage,Runnable refresh){
+        LinearLayout body=sequenceDialogBody();EditText name=str(body,"Stage name (optional)",stage.optString("name"));
+        RadioGroup mode=options(body,new String[]{"Randomly choose one unlocked wheel","Run all unlocked wheels in order"},stage.optBoolean("all")?1:0);
+        sequenceDialog("Stage settings",body,()->{TimerStore.put(stage,"name",val(name));TimerStore.put(stage,"all",selected(mode)==1);refresh.run();});
+    }
+    private String sequenceTargetLabel(String id,String fallback){for(WheelStore.AlarmTarget target:WheelStore.alarmTargets(WheelStore.read(this)))if(target.id.equals(id))return target.label;return fallback+" (deleted)";}
+    private String sequenceStageLabel(String id,List<JSONObject> stages){for(int i=0;i<stages.size();i++)if(stages.get(i).optString("id").equals(id))return WheelSequence.stageName(stages.get(i),i);return "Missing stage";}
+    private String sequenceRuleLabel(JSONObject rule,List<JSONObject> stages){
+        String source=rule.optString("source");
+        if("result".equals(rule.optString("kind")))return sequenceStageLabel(source,stages)+" rolled “"+rule.optString("value")+"”";
+        JSONObject collection=WheelStore.find(WheelStore.read(this),rule.optString("collection"));
+        return (collection==null?"Missing collection":collection.optString("name"))+" has "+rule.optString("item")+" "+(rule.optBoolean("owned")?"owned":"available")+(rule.optString("item").contains("{result}")?" (from "+sequenceStageLabel(source,stages)+")":"");
+    }
+    private void sequenceChoiceDialog(JSONObject original,List<JSONObject> prior,java.util.function.Consumer<JSONObject> accept){
+        List<WheelStore.AlarmTarget> targets=WheelStore.alarmTargets(WheelStore.read(this));
+        if(targets.isEmpty()){error("Create a saved wheel first");return;}
+        LinearLayout body=sequenceDialogBody();List<String> names=new ArrayList<>();names.add("Choose a wheel");int index=0;
+        for(WheelStore.AlarmTarget target:targets){names.add(target.label);if(original!=null&&target.id.equals(original.optString("target")))index=names.size()-1;}
+        Spinner wheel=choice(body,"Wheel",names.toArray(new String[0]),index);
+        int oldMin=original==null?1:original.optInt("min",1),oldMax=original==null?1:original.optInt("max",1);
+        RadioGroup mode=options(body,new String[]{"Fixed spins","Random spin count"},oldMin==oldMax?0:1);
+        EditText min=num(body,"Spins / minimum",Integer.toString(oldMin)),max=num(body,"Maximum spins",Integer.toString(oldMax));
+        Runnable visibility=()->max.setVisibility(selected(mode)==1?View.VISIBLE:View.GONE);mode.setOnCheckedChangeListener((g,id)->visibility.run());visibility.run();
+        body.addView(text("Unlock conditions (optional)",18,TEXT,true));body.addView(text("All conditions must match. With no conditions, the wheel is always eligible when it has stock.",13,MUTED,false));
+        List<JSONObject> rules=original==null?new ArrayList<>():WheelSequence.rows(WheelSequence.arr(WheelSequence.copy(original),"rules"));
+        LinearLayout list=col();body.addView(list);Runnable[] render=new Runnable[1];
+        render[0]=()->{list.removeAllViews();for(int k=0;k<rules.size();k++){
+            int n=k;JSONObject rule=rules.get(k);LinearLayout row=row();list.addView(row);TextView label=text(sequenceRuleLabel(rule,prior),14,TEXT,false);weight(row,label);spaceHorizontal(row);Button remove=button("×",false,()->{rules.remove(n);render[0].run();});row.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        }};
+        render[0].run();
+        if(!prior.isEmpty())secondary(body,"+ Previous result",()->{if(rules.size()>=WheelSequence.MAX_RULES)throw new IllegalArgumentException("Maximum 12 conditions");resultRuleDialog(prior,r->{rules.add(r);render[0].run();});});
+        secondary(body,"+ Stock condition",()->{if(rules.size()>=WheelSequence.MAX_RULES)throw new IllegalArgumentException("Maximum 12 conditions");stockRuleDialog(prior,r->{rules.add(r);render[0].run();});});
+        sequenceDialog(original==null?"Add wheel to stage":"Edit wheel in stage",body,()->{
+            int i=wheel.getSelectedItemPosition()-1;if(i<0||i>=targets.size())throw new IllegalArgumentException("Choose a saved wheel");
+            int lo=count(min,100),hi=selected(mode)==0?lo:count(max,100);if(lo>hi)throw new IllegalArgumentException("Minimum exceeds maximum");
+            WheelStore.AlarmTarget target=targets.get(i);accept.accept(WheelSequence.obj("target",target.id,"label",target.label,"min",lo,"max",hi,"rules",WheelSequence.json(rules)));
+        });
+    }
+    private void resultRuleDialog(List<JSONObject> prior,java.util.function.Consumer<JSONObject> accept){
+        LinearLayout body=sequenceDialogBody();List<String> names=new ArrayList<>();for(int i=0;i<prior.size();i++)names.add(WheelSequence.stageName(prior.get(i),i));
+        Spinner stage=choice(body,"Earlier stage",names.toArray(new String[0]),prior.size()-1);
+        EditText value=str(body,"Required result","");value.setHint("e.g. Red");
+        secondary(body,"Choose result from wheel options",()->{
+            JSONObject s=prior.get(stage.getSelectedItemPosition());Set<String> values=new LinkedHashSet<>();JSONArray wheels=WheelStore.read(this);
+            for(JSONObject c:WheelSequence.rows(WheelSequence.arr(s,"choices"))){
+                String target=c.optString("target");
+                for(WheelStore.Choice w:WheelStore.choices(wheels))if(w.id.equals(target)||w.linked&&target.equals(w.record.optString("id")+":both"))values.addAll(w.options().displayNames);
+            }
+            if(values.isEmpty()){error("No options available. Type the result instead.");return;}
+            String[] entries=values.toArray(new String[0]);AlertDialog d=new AlertDialog.Builder(this).setTitle("Required result").setItems(entries,(dialog,n)->value.setText(entries[n])).setNegativeButton("Cancel",null).create();d.show();styleEditorDialog(d);
+        });
+        body.addView(text("Matches any completed spin from that stage, ignoring capitalization. For random number templates, enter the resolved result.",13,MUTED,false));
+        sequenceDialog("Previous result condition",body,()->{if(val(value).isEmpty())throw new IllegalArgumentException("Enter a result");accept.accept(WheelSequence.obj("kind","result","source",prior.get(stage.getSelectedItemPosition()).optString("id"),"value",val(value)));});
+    }
+    private void stockRuleDialog(List<JSONObject> prior,java.util.function.Consumer<JSONObject> accept){
+        List<JSONObject> collections=new ArrayList<>();for(JSONObject c:WheelSequence.rows(WheelStore.read(this)))if(c.optBoolean("collection"))collections.add(c);
+        if(collections.isEmpty()){error("Create a linked collection first");return;}
+        LinearLayout body=sequenceDialogBody();List<String> names=new ArrayList<>();for(JSONObject c:collections)names.add(c.optString("name"));
+        Spinner collection=choice(body,"Linked collection",names.toArray(new String[0]),0);EditText item=str(body,"Required item","");
+        secondary(body,"Choose stock item",()->{JSONObject c=collections.get(collection.getSelectedItemPosition());List<WheelModel.Item> items=WheelStore.items(c);if(items.isEmpty()){error("Collection is empty");return;}String[] labels=new String[items.size()];for(int i=0;i<items.size();i++)labels[i]=items.get(i).name;AlertDialog d=new AlertDialog.Builder(this).setTitle("Required item").setItems(labels,(dialog,n)->item.setText(labels[n])).setNegativeButton("Cancel",null).create();d.show();styleEditorDialog(d);});
+        RadioGroup stock=options(body,new String[]{"Available to add","Currently owned"},0);
+        List<String> stages=new ArrayList<>();stages.add("Exact item name");for(int i=0;i<prior.size();i++)stages.add(WheelSequence.stageName(prior.get(i),i));
+        Spinner source=choice(body,"Optional result in item name",stages.toArray(new String[0]),0);
+        body.addView(text("Example: {result} Skittles uses the selected earlier stage's result, such as Red Skittles. This checks stock without spending it.",13,MUTED,false));
+        sequenceDialog("Stock condition",body,()->{String pattern=val(item);int i=source.getSelectedItemPosition()-1;if(pattern.isEmpty())throw new IllegalArgumentException("Enter a stock item");if(pattern.contains("{result}")&&i<0)throw new IllegalArgumentException("Choose the earlier stage for {result}");
+            accept.accept(WheelSequence.obj("kind","stock","collection",collections.get(collection.getSelectedItemPosition()).optString("id"),"item",pattern,"owned",selected(stock)==1,"source",i<0?"":prior.get(i).optString("id")));});
     }
     private void editSavedWheel(JSONObject r){
         show("Edit wheel");heading(content,r==null?"New saved wheel":"Edit saved wheel","Each option can have its own weight.");LinearLayout c=card(content);
@@ -1176,18 +1351,27 @@ public class MainActivity extends Activity {
     private void alarmWheelPage(){
         final String id=alarmTimerId,event=alarmEvent;JSONObject timer=TimerStore.find(TimerStore.timers(this),id);
         if(timer==null||!"wheel".equals(timer.optString("state"))||!event.equals(timer.optString("event"))){heading(content,"Round finished","Check your timer or history for the saved result.");action(content,"Back to timers",()->show("Timers"));return;}
-        WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));heading(content,w==null?timer.optString("wheelName"):w.name,timer.optInt("spinsLeft")+" spins remaining • "+timer.optString("name"));
+        JSONObject sequence=timer.optJSONObject("sequenceRun");
+        WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));heading(content,w==null?timer.optString("wheelName"):w.name,timer.optInt("spinsLeft")+" spins remaining • "+(sequence==null?timer.optString("name"):sequence.optString("name")+" • "+WheelSequence.position(sequence)));
         LinearLayout c=card(content);WheelView wheel=wheelPreview(c,w==null?new WheelModel.Options():w.options());
         TextView inventory=text(w!=null&&w.linked?WheelModel.stockSummary(WheelStore.items(w.record))+"\n"+collectionMode(w.record):"",14,accent,true);inventory.setGravity(Gravity.CENTER);if(w!=null&&w.linked)c.addView(inventory);
-        TextView outcome=text(WheelRoundSummary.progress(timer),20,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
-        Button spin=button("Spin",true,()->{});c.addView(spin);spinAvailability(spin,w);Button next=button("Continue",true,()->show("Alarm wheel"));next.setVisibility(View.GONE);c.addView(next);
-        Button finish=button("Finish round",false,()->{TimerStore.command(this,id,event,"finishWheel");JSONObject after=TimerStore.find(TimerStore.timers(this),id);if(after!=null&&TimerStore.needsAttention(after))openAlarm(after);else show("Timers");});space(c,8);c.addView(finish);
-        if(!spin.isEnabled())c.addView(text("No eligible options remain. Finish this round to continue.",14,MUTED,false));
-        spin.setOnClickListener(v->{try{WheelStore.Spin draw=TimerStore.spinWheel(this,id,event);spin.setEnabled(false);finish.setEnabled(false);wheelAnimating=true;animateSpin(wheel,draw,()->{
+        TextView outcome=text(sequence==null?WheelRoundSummary.progress(timer):WheelSequence.summary(sequence),20,TEXT,true);outcome.setGravity(Gravity.CENTER);c.addView(outcome);
+        Button spin=button("Spin",true,()->{});c.addView(spin);spinAvailability(spin,w);if(sequence!=null)spin.setEnabled(WheelSequence.canSpin(sequence,WheelStore.read(this),WheelSequence.quota(timer)));Button next=button("Continue",true,()->show("Alarm wheel"));next.setVisibility(View.GONE);c.addView(next);
+        Button finish=button(sequence==null?"Finish round":"Finish sequence",false,()->{TimerStore.command(this,id,event,"finishWheel");JSONObject after=TimerStore.find(TimerStore.timers(this),id);if(after!=null&&TimerStore.needsAttention(after))openAlarm(after);else show("Timers");});space(c,8);c.addView(finish);
+        Button skipSequence=sequence==null?null:button("Skip this wheel",false,()->{
+            TimerStore.command(this,id,event,"skipSequenceWheel");JSONObject after=TimerStore.find(TimerStore.timers(this),id);
+            if(after!=null&&"wheel".equals(after.optString("state")))show("Alarm wheel");else if(after!=null&&TimerStore.needsAttention(after))openAlarm(after);else show("Timers");
+        });
+        if(skipSequence!=null){space(c,8);c.addView(skipSequence);}
+        if(!spin.isEnabled())c.addView(text(sequence==null?"No eligible options remain. Finish this round to continue.":"This wheel is no longer eligible. Skip it to continue.",14,MUTED,false));
+        spin.setOnClickListener(v->{try{WheelStore.Spin draw=TimerStore.spinWheel(this,id,event);spin.setEnabled(false);finish.setEnabled(false);if(skipSequence!=null)skipSequence.setEnabled(false);wheelAnimating=true;animateSpin(wheel,draw,()->{
             wheelAnimating=false;outcome.setText(draw.label);WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
             JSONObject now=TimerStore.find(TimerStore.timers(this),id);boolean more=now!=null&&"wheel".equals(now.optString("state"))&&event.equals(now.optString("event"));
             boolean task=now!=null&&"task".equals(now.optString("state"));
-            next.setText(more?"Next spin ("+now.optInt("spinsLeft")+" left)":task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);
+            JSONObject nextRun=more?now.optJSONObject("sequenceRun"):null;
+            boolean changedWheel=sequence!=null&&nextRun!=null&&(sequence.optInt("stageIndex")!=nextRun.optInt("stageIndex")||sequence.optInt("queueIndex")!=nextRun.optInt("queueIndex"));
+            if(sequence!=null&&!more&&now!=null)outcome.setText(now.optString("result",draw.label));
+            next.setText(more?(changedWheel?"Next wheel: "+now.optString("wheelName"):"Next spin ("+now.optInt("spinsLeft")+" left)"):task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);if(skipSequence!=null)skipSequence.setVisibility(View.GONE);
         });}catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());show("Alarm wheel");}});
         action(c,"Silence alarm",()->TimerStore.command(this,id,event,"silence"));
     }
@@ -1443,7 +1627,7 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 20",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 21",14,MUTED,false));
     }
 }
 
