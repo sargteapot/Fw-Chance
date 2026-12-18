@@ -21,6 +21,9 @@ import android.widget.*;
 import org.json.*;
 import java.util.*;
 import java.text.DateFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.math.BigDecimal;
 
 public class MainActivity extends Activity {
@@ -239,6 +242,40 @@ public class MainActivity extends Activity {
         b[0]=button(clock(minute[0]),false,()->new TimePickerDialog(this,(v,h,m)->{minute[0]=h*60+m;b[0].setText(clock(minute[0]));},minute[0]/60,minute[0]%60,android.text.format.DateFormat.is24HourFormat(this)).show());
         b[0].setContentDescription(description);parent.addView(b[0]);
     }
+    private String dateText(LocalDate day){return day.format(DateTimeFormatter.ofPattern("d MMM yyyy",Locale.getDefault()));}
+    private LocalDate initialScheduleDate(JSONObject t,String key,long existing){
+        String saved=t.optString(key);
+        if(!saved.isEmpty())try{return LocalDate.parse(saved);}catch(java.time.DateTimeException ignored){}
+        if(existing>0)return LocalDate.parse(RunDuration.dateAt(existing,ZoneId.systemDefault()));
+        return LocalDate.now();
+    }
+    private String configuredClock(JSONObject t,String dateKey,String minuteKey,int fallback){
+        String date=t.optString(dateKey);
+        if(!date.isEmpty())try{return dateText(LocalDate.parse(date))+" • "+clock(t.optInt(minuteKey,fallback));}catch(java.time.DateTimeException ignored){}
+        return clock(t.optInt(minuteKey,fallback));
+    }
+    private String runEndClockLabel(JSONObject t){
+        if(TimerStore.liveRun(t)){
+            long end=TimerStore.displayedClockEnd(t);
+            if(end>0)return DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(end));
+        }
+        return configuredClock(t,"endDate","endMinute",1080);
+    }
+    private void dateTimeButtons(LinearLayout parent,LocalDate[] date,int[] minute,String label){
+        LinearLayout controls=row();parent.addView(controls);
+        LinearLayout dayCol=col(),timeCol=col();weight(controls,dayCol);spaceHorizontal(controls);weight(controls,timeCol);
+        dayCol.addView(text("Date",13,MUTED,true));timeCol.addView(text("Time",13,MUTED,true));
+        final Button[] b={null};
+        b[0]=button(dateText(date[0]),false,()->{
+            LocalDate selected=date[0];
+            DatePickerDialog dialog=new DatePickerDialog(this,(v,y,m,d)->{
+                date[0]=LocalDate.of(y,m+1,d);b[0].setText(dateText(date[0]));
+            },selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth());
+            dialog.show();
+        });
+        b[0].setContentDescription("Choose "+label+" date");dayCol.addView(b[0]);
+        clockButton(timeCol,minute,"Choose "+label+" time");
+    }
     private String nextOpening(JSONObject t,long now){
         return DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(TimerStore.hours(t).nextActive(now)));
     }
@@ -327,8 +364,8 @@ public class MainActivity extends Activity {
             String id=t.optString("id"),state=t.optString("state");LinearLayout c=card(content);
             c.addView(text(t.optString("name"),20,TEXT,true));space(c,4);TextView status=text(timerStatus(t),15,accent,true);c.addView(status);statusViews.put(id,status);
             c.addView(text(duration(t.optLong("minMs"))+" – "+duration(t.optLong("maxMs"))+(t.optBoolean("repeat",true)?" • Repeats":" • One-shot"),13,MUTED,false));
-            if(t.optBoolean("scheduledStart")&&!"scheduled".equals(state))c.addView(text("Scheduled start: "+clock(t.optInt("startMinute",420)),13,MUTED,false));
-            if(t.optBoolean("runLimited")){long min=t.optLong("runMinMs"),max=t.optLong("runMaxMs");space(c,4);c.addView(text((TimerStore.clockEnd(t)?"Ends at "+clock(t.optInt("endMinute",1080)):"Run duration: "+duration(min)+(min==max?"":" – "+duration(max)))+(t.optBoolean("runAdaptive")?" • Adaptive":"")+(t.optBoolean("runFinalAlert")?" • Final alarm":""),13,MUTED,false));TextView run=text(runStatus(t),14,accent,true);c.addView(run);runViews.put(id,run);}
+            if(t.optBoolean("scheduledStart")&&!"scheduled".equals(state))c.addView(text("Scheduled start: "+configuredClock(t,"startDate","startMinute",420),13,MUTED,false));
+            if(t.optBoolean("runLimited")){long min=t.optLong("runMinMs"),max=t.optLong("runMaxMs");space(c,4);c.addView(text((TimerStore.clockEnd(t)?"Ends at "+runEndClockLabel(t):"Run duration: "+duration(min)+(min==max?"":" – "+duration(max)))+(t.optBoolean("runAdaptive")?" • Adaptive":"")+(t.optBoolean("runFinalAlert")?" • Final alarm":""),13,MUTED,false));TextView run=text(runStatus(t),14,accent,true);c.addView(run);runViews.put(id,run);}
             if(TimerTool.enabled(t)){space(c,4);c.addView(text("Tool: "+AlarmTools.LABELS[AlarmTools.index(TimerTool.type(t))],14,MUTED,false));if(TimerTool.finite(t))c.addView(text("Remaining: "+TimerTool.available(t),14,MUTED,false));}
             if(t.optBoolean("wheelMode")){space(c,4);c.addView(text((t.optBoolean("wheelSpecific")?"Specific wheel: ":"Random wheels: ")+WheelStore.selectionSummary(WheelStore.read(this),t.optJSONArray("wheels")),14,MUTED,false));}
             if(t.optBoolean("activeHours")){space(c,4);c.addView(text(scheduleSummary(t),13,MUTED,false));}
@@ -353,7 +390,7 @@ public class MainActivity extends Activity {
             LinearLayout rr=row();space(c,8);c.addView(rr);weight(rr,button("Edit",false,()->{if(!TimerStore.editableRun(t)){error("Finish this alarm or task before editing");return;}timerEditor(t);}));spaceHorizontal(rr);weight(rr,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete timer?").setMessage(t.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->timerCommand(id,"delete")).show()));
         }
     }
-    private void timerCommand(String id,String command){TimerStore.command(this,id,null,command);show("Timers");}
+    private void timerCommand(String id,String command){try{TimerStore.command(this,id,null,command);show("Timers");}catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}}
     private void eventCommand(JSONObject timer,String command){TimerStore.command(this,timer.optString("id"),timer.optString("event"),command);show("Timers");}
     private Button decisionButton(String title,boolean success,Runnable click){
         Button b=button(title,true,click);b.setBackground(ripple(success?0xff24895c:0xffa83b45,14));b.setTextColor(0xffffffff);b.setTextSize(17);b.setMinHeight(dp(62));return b;
@@ -644,19 +681,21 @@ public class MainActivity extends Activity {
         DurationEditor interval=new DurationEditor(c,t.optLong("minMs",600000),t.optLong("maxMs",1200000));
         CheckBox repeat=check(c,"Repeat automatically",t.optBoolean("repeat",true));
         LinearLayout runCard=card(content);heading(runCard,"Run schedule","");
-        CheckBox scheduledStart=check(runCard,"Start at a specific time",t.optBoolean("scheduledStart"));
+        CheckBox scheduledStart=check(runCard,"Start at a specific date and time",t.optBoolean("scheduledStart"));
         int[] startMinute={t.optInt("startMinute",420)},endMinute={t.optInt("endMinute",1080)};
-        LinearLayout startPanel=col();runCard.addView(startPanel);clockButton(startPanel,startMinute,"Choose start time");
-        startPanel.addView(text("Starts at the next occurrence of this time. You can start early from the timer card.",13,MUTED,false));
+        LocalDate[] startDate={initialScheduleDate(t,"startDate","scheduled".equals(t.optString("state"))?t.optLong("startAt"):0)};
+        LocalDate[] endDate={initialScheduleDate(t,"endDate",TimerStore.clockEnd(t)&&TimerStore.liveRun(t)?TimerStore.displayedClockEnd(t):0)};
+        LinearLayout startPanel=col();runCard.addView(startPanel);dateTimeButtons(startPanel,startDate,startMinute,"start");
+        startPanel.addView(text("Starts on the selected date and time. You can start early from the timer card.",13,MUTED,false));
         startPanel.setVisibility(scheduledStart.isChecked()?View.VISIBLE:View.GONE);
         scheduledStart.setOnCheckedChangeListener((b,v)->startPanel.setVisibility(v?View.VISIBLE:View.GONE));
         space(runCard,8);runCard.addView(text("When to end",15,TEXT,true));
-        RadioGroup runEndMode=options(runCard,new String[]{"No run limit","After a duration","At a specific time"},!t.optBoolean("runLimited")?0:TimerStore.clockEnd(t)?2:1);
+        RadioGroup runEndMode=options(runCard,new String[]{"No run limit","After a duration","At a specific date and time"},!t.optBoolean("runLimited")?0:TimerStore.clockEnd(t)?2:1);
         LinearLayout runPanel=col();runCard.addView(runPanel);
         DurationEditor runTime=new DurationEditor(runPanel,t.optLong("runMinMs",43200000),t.optLong("runMaxMs",43200000));
         runPanel.addView(text("Off hours count towards the run. Manual Pause freezes the duration.",13,MUTED,false));
-        LinearLayout endClockPanel=col();runCard.addView(endClockPanel);clockButton(endClockPanel,endMinute,"Choose end time");
-        endClockPanel.addView(text("Ends at the next occurrence after the run starts, including overnight. Pausing does not move this end time.",13,MUTED,false));
+        LinearLayout endClockPanel=col();runCard.addView(endClockPanel);dateTimeButtons(endClockPanel,endDate,endMinute,"end");
+        endClockPanel.addView(text("The end must be after the start. Pausing does not move this date or time.",13,MUTED,false));
         LinearLayout finalPanel=col();runCard.addView(finalPanel);space(finalPanel,8);
         CheckBox adaptive=check(finalPanel,"Shorten random intervals near the end",t.optBoolean("runAdaptive",old==null));
         finalPanel.addView(text("Keeps the minimum interval and reduces the maximum to fit the time left.",13,MUTED,false));
@@ -771,8 +810,8 @@ public class MainActivity extends Activity {
             ArrayList<JSONObject> list=TimerStore.timers(this);if(old==null&&list.size()>=100)throw new IllegalArgumentException("Maximum 100 saved timers");
             JSONObject item=new JSONObject();String id=t.optString("id",UUID.randomUUID().toString());
             TimerStore.put(item,"id",id);TimerStore.put(item,"wheelMode",isWheel);TimerStore.put(item,"wheelSpecific",mode==WHEEL_SPECIFIC);TimerStore.put(item,"wheels",chosenWheels);TimerStore.put(item,"spinMin",minSpins);TimerStore.put(item,"spinMax",maxSpins);TimerStore.put(item,"name",val(name));TimerStore.put(item,"minMs",times[0]);TimerStore.put(item,"maxMs",times[1]);TimerStore.put(item,"repeat",repeat.isChecked());TimerStore.put(item,"wait",!timedTask.isChecked()&&wait.isChecked());TimerStore.put(item,"hidden",hidden.isChecked());TimerStore.put(item,"silent",silent.isChecked());TimerStore.put(item,"strictRing",strict.isChecked()&&!silent.isChecked()&&(timedTask.isChecked()||wait.isChecked()));TimerStore.put(item,"number",mode==1);TimerStore.put(item,"low",lo);TimerStore.put(item,"high",hi);TimerStore.put(item,"label",val(label));TimerStore.put(item,"routine",tasks);TimerStore.put(item,"timedTask",timedTask.isChecked());TimerStore.put(item,"taskHidden",taskHidden.isChecked());TimerStore.put(item,"taskMinMs",taskTimes[0]);TimerStore.put(item,"taskMaxMs",taskTimes[1]);TimerStore.put(item,"consequences",consequences.raw());
-            TimerStore.put(item,"scheduledStart",scheduledStart.isChecked());TimerStore.put(item,"startMinute",startMinute[0]);
-            TimerStore.put(item,"runLimited",selected(runEndMode)!=0);TimerStore.put(item,"runClockEnd",selected(runEndMode)==2);TimerStore.put(item,"endMinute",endMinute[0]);TimerStore.put(item,"runMinMs",runTimes[0]);TimerStore.put(item,"runMaxMs",runTimes[1]);TimerStore.put(item,"runAdaptive",adaptive.isChecked());TimerStore.put(item,"runFinalAlert",finalAlarm.isChecked());
+            TimerStore.put(item,"scheduledStart",scheduledStart.isChecked());TimerStore.put(item,"startMinute",startMinute[0]);TimerStore.put(item,"startDate",scheduledStart.isChecked()?startDate[0].toString():"");
+            TimerStore.put(item,"runLimited",selected(runEndMode)!=0);TimerStore.put(item,"runClockEnd",selected(runEndMode)==2);TimerStore.put(item,"endMinute",endMinute[0]);TimerStore.put(item,"endDate",selected(runEndMode)==2?endDate[0].toString():"");TimerStore.put(item,"runMinMs",runTimes[0]);TimerStore.put(item,"runMaxMs",runTimes[1]);TimerStore.put(item,"runAdaptive",adaptive.isChecked());TimerStore.put(item,"runFinalAlert",finalAlarm.isChecked());
             JSONObject current=TimerStore.find(list,id);
             if(old!=null&&current==null)throw new IllegalArgumentException("This timer was deleted");
             if(current!=null&&!TimerStore.editableRun(current))throw new IllegalArgumentException("A round became active. Complete it before editing the timer.");
@@ -804,6 +843,7 @@ public class MainActivity extends Activity {
                 TimerStore.applyEdit(current,item,editNow,WheelStore.read(this));
                 TimerStore.cancel(this,current);list.set(list.indexOf(current),item);
             }else{
+                TimerStore.validateStartPlan(item,editNow);
                 if(TimerStore.quotaExhausted(item))TimerStore.stopRunning(item);else if(TimerStore.finiteWheelExhausted(this,item))TimerStore.endWheelRun(item);else if(TimerTool.exhausted(item))TimerStore.endToolRun(item);else TimerStore.startRun(item,editNow);
                 list.add(item);
             }
@@ -1403,7 +1443,7 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 19",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 20",14,MUTED,false));
     }
 }
 

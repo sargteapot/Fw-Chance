@@ -32,6 +32,27 @@ final class RunDuration {
         }
         throw new IllegalArgumentException("Could not resolve clock time");
     }
+    /** Explicit calendar dates never silently roll forward to another day. */
+    static long datedClock(String date,int minute,ZoneId zone){
+        if(minute<0||minute>=1440)throw new IllegalArgumentException("Choose a valid clock time");
+        try{
+            LocalDate day=LocalDate.parse(date);
+            return day.atTime(minute/60,minute%60).atZone(zone).toInstant().toEpochMilli();
+        }catch(DateTimeException|ArithmeticException e){throw new IllegalArgumentException("Choose a valid calendar date",e);}
+    }
+    static long resolveClock(String date,long after,int minute,ZoneId zone,String message){
+        if(date==null||date.isEmpty())return nextClock(after,minute,zone); // pre-date timer migration
+        long selected=datedClock(date,minute,zone);
+        if(selected>after)return selected;
+        // A fall-back day can have two occurrences of the selected wall time.
+        // Use the later occurrence only if the earlier one has already passed.
+        LocalDateTime local=LocalDate.parse(date).atTime(minute/60,minute%60);
+        for(ZoneOffset offset:zone.getRules().getValidOffsets(local)){
+            long candidate=local.toInstant(offset).toEpochMilli();if(candidate>after)return candidate;
+        }
+        throw new IllegalArgumentException(message);
+    }
+    static String dateAt(long instant,ZoneId zone){return Instant.ofEpochMilli(instant).atZone(zone).toLocalDate().toString();}
     /** Ordinary alerts must precede the cutoff; a dedicated final alert may occur at it. */
     static long nextDue(long now,long min,long max,long end,boolean adaptive,ActiveHours hours,Random rng){
         if(!adaptive||end<=0)return hours.advance(now,draw(min,max,rng));

@@ -152,18 +152,30 @@ final class TimerStore {
         for(JSONObject t:list)if(stopDepletedRunning(c,t,records))changed=true;
         if(changed)save(c,list);
     }
+    static long plannedStart(JSONObject t,long now){
+        return t.optBoolean("scheduledStart")?RunDuration.resolveClock(t.optString("startDate"),now,t.optInt("startMinute",420),ZoneId.systemDefault(),"Choose a start date and time in the future"):now;
+    }
+    static long plannedClockEnd(JSONObject t,long start){
+        return clockEnd(t)?RunDuration.resolveClock(t.optString("endDate"),start,t.optInt("endMinute",1080),ZoneId.systemDefault(),"End date and time must be after the start"):0;
+    }
+    static void validateStartPlan(JSONObject t,long now){plannedClockEnd(t,plannedStart(t,now));}
     static void startRun(JSONObject t,long now){
+        // Validate before changing the current state, especially when rearming a dated timer.
+        long start=plannedStart(t,now),end=plannedClockEnd(t,start);
         put(t,"runRemaining",0);put(t,"runEnded",false);put(t,"wheelEnded",false);put(t,"toolEnded",false);put(t,"runFinalFired",false);
-        put(t,"snoozed",false);put(t,"pauseCutoff",false);put(t,"runEnd",0);put(t,"startAt",0);
+        put(t,"snoozed",false);put(t,"pauseCutoff",false);put(t,"runEnd",0);put(t,"startAt",0);put(t,"plannedEndAt",0);
         if(t.optBoolean("scheduledStart")){
-            long start=RunDuration.nextClock(now,t.optInt("startMinute",420),ZoneId.systemDefault());
+            // Explicit dates are resolved when armed, not again at delayed/background delivery.
+            if(clockEnd(t)&&!t.optString("endDate").isEmpty())put(t,"plannedEndAt",end);
             put(t,"startAt",start);put(t,"state","scheduled");put(t,"due",start);put(t,"generation",UUID.randomUUID().toString());
         }else beginRun(t,now);
     }
     static void beginRun(JSONObject t,long start){
-        long end=clockEnd(t)?RunDuration.nextClock(start,t.optInt("endMinute",1080),ZoneId.systemDefault()):
+        long pinned=t.optLong("plannedEndAt");
+        long end=clockEnd(t)?pinned>0?pinned:plannedClockEnd(t,start):
             t.optBoolean("runLimited")?RunDuration.end(start,RunDuration.draw(t.optLong("runMinMs"),t.optLong("runMaxMs"),Chance.RNG)):0;
-        put(t,"runEnd",end);put(t,"startAt",0);nextRound(t,start,Chance.RNG);
+        if(clockEnd(t)&&end<=start)throw new IllegalArgumentException("End date and time must be after the start");
+        put(t,"runEnd",end);put(t,"startAt",0);put(t,"plannedEndAt",0);nextRound(t,start,Chance.RNG);
     }
     static boolean activateScheduled(JSONObject t,long now){
         if(!"scheduled".equals(t.optString("state"))||t.optLong("startAt")>now)return false;
@@ -192,11 +204,28 @@ final class TimerStore {
     }
     static boolean liveRun(JSONObject t){return !"stopped".equals(t.optString("state","stopped"));}
     static boolean editableRun(JSONObject t){return !needsAttention(t)&&!"wheel".equals(t.optString("state"))&&!"task".equals(t.optString("state"))&&!"waiting".equals(t.optString("state"));}
+    private static boolean sameDate(JSONObject a,JSONObject b,String key,long resolved){
+        String old=a.optString(key),next=b.optString(key);
+        if(old.equals(next))return true;
+        // Saving an unchanged migrated date displayed from the existing absolute timestamp
+        // must not redraw a run or move a previously armed alarm.
+        return old.isEmpty()&&resolved>0&&next.equals(RunDuration.dateAt(resolved,ZoneId.systemDefault()));
+    }
+    private static boolean sameStartSettings(JSONObject a,JSONObject b){
+        return a.optInt("startMinute",420)==b.optInt("startMinute",420)&&sameDate(a,b,"startDate",a.optLong("startAt"));
+    }
+    static long displayedClockEnd(JSONObject t){
+        long end=t.optLong("runEnd");if(end>0)return end;
+        if(t.optLong("plannedEndAt")>0)return t.optLong("plannedEndAt");
+        if(clockEnd(t)&&"scheduled".equals(t.optString("state"))&&t.optLong("startAt")>0)
+            return plannedClockEnd(t,t.optLong("startAt"));
+        return 0;
+    }
     private static boolean sameEndSettings(JSONObject a,JSONObject b){
         if(a.optBoolean("runLimited")!=b.optBoolean("runLimited"))return false;
         if(!a.optBoolean("runLimited"))return true;
         if(clockEnd(a)!=clockEnd(b))return false;
-        if(clockEnd(a))return a.optInt("endMinute",1080)==b.optInt("endMinute",1080);
+        if(clockEnd(a))return a.optInt("endMinute",1080)==b.optInt("endMinute",1080)&&sameDate(a,b,"endDate",displayedClockEnd(a));
         return a.optLong("runMinMs")==b.optLong("runMinMs")&&a.optLong("runMaxMs")==b.optLong("runMaxMs");
     }
     private static boolean sameHours(JSONObject a,JSONObject b){
@@ -206,11 +235,12 @@ final class TimerStore {
     /** Edits keep the current event, drawn interval and persisted run cutoff. */
     static void applyEdit(JSONObject current,JSONObject item,long now,JSONArray records){
         if(!editableRun(current))throw new IllegalArgumentException("Finish the current alarm or task before editing this timer");
-        for(String key:new String[]{"state","due","dueZone","remaining","generation","runEnd","runRemaining","runEnded","runFinalFired","pauseCutoff","startAt","wheelEnded","toolEnded","snoozed","result","event","muted","failureNotice","successNotice","lastAlarmAt","lastOutcome","lastTask","lastConsequence","lastOutcomeStatus","lastTaskEvent","lastOutcomeEvent","lastOutcomeAt"})
+        for(String key:new String[]{"state","due","dueZone","remaining","generation","runEnd","runRemaining","runEnded","runFinalFired","pauseCutoff","startAt","plannedEndAt","wheelEnded","toolEnded","snoozed","result","event","muted","failureNotice","successNotice","lastAlarmAt","lastOutcome","lastTask","lastConsequence","lastOutcomeStatus","lastTaskEvent","lastOutcomeEvent","lastOutcomeAt"})
             if(current.has(key))put(item,key,current.opt(key));
         String state=current.optString("state","stopped");
         if(liveRun(current)){put(item,"hidden",current.optBoolean("hidden",true));put(item,"taskHidden",current.optBoolean("taskHidden"));}
         if("stopped".equals(state)){
+            validateStartPlan(item,now);
             stopRunning(item);
             // Keep completed-run markers until Start; an old final alarm cannot become snoozable.
             if(!finiteWheelExhausted(item,records))put(item,"wheelEnded",false);
@@ -218,14 +248,22 @@ final class TimerStore {
             return;
         }
         if("scheduled".equals(state)){
-            if(!item.optBoolean("scheduledStart"))beginRun(item,now);
-            else if(item.optInt("startMinute",420)!=current.optInt("startMinute",420))startRun(item,now);
+            if(!item.optBoolean("scheduledStart")){put(item,"plannedEndAt",0);beginRun(item,now);}
+            else if(!sameStartSettings(current,item))startRun(item,now);
+            else if(clockEnd(item)){
+                // Keep the original scheduled start. Revalidate only a changed end or a legacy end
+                // becoming an explicit date, and pin it without rerolling the schedule.
+                if(!sameEndSettings(current,item)||item.optLong("plannedEndAt")==0){
+                    long end=plannedClockEnd(item,item.optLong("startAt"));
+                    put(item,"plannedEndAt",item.optString("endDate").isEmpty()?0:end);
+                }
+            }else put(item,"plannedEndAt",0);
         }else {
             boolean endChanged=!sameEndSettings(current,item),hoursChanged=!sameHours(current,item);
             boolean wasPlaceholder=cutoffPlaceholder(current);
             if(endChanged){
                 if(!item.optBoolean("runLimited")){put(item,"runEnd",0);put(item,"runRemaining",0);}
-                else if(clockEnd(item)){put(item,"runEnd",RunDuration.nextClock(now,item.optInt("endMinute",1080),ZoneId.systemDefault()));put(item,"runRemaining",0);}
+                else if(clockEnd(item)){put(item,"runEnd",plannedClockEnd(item,now));put(item,"runRemaining",0);}
                 else {
                     long total=RunDuration.draw(item.optLong("runMinMs"),item.optLong("runMaxMs"),Chance.RNG);
                     if("paused".equals(state)){put(item,"runEnd",0);put(item,"runRemaining",total);}
@@ -335,7 +373,7 @@ final class TimerStore {
         }catch(IllegalArgumentException e){return true;}
     }
     static void stopRunning(JSONObject t){
-        put(t,"state","stopped");put(t,"due",0);put(t,"startAt",0);put(t,"runRemaining",0);put(t,"generation",UUID.randomUUID().toString());
+        put(t,"state","stopped");put(t,"due",0);put(t,"startAt",0);put(t,"plannedEndAt",0);put(t,"runRemaining",0);put(t,"generation",UUID.randomUUID().toString());
     }
     static void repeatOrStop(JSONObject t,JSONArray records){
         if(t.optBoolean("runFinalFired")||runExpired(t,System.currentTimeMillis()))endRun(t);
@@ -569,14 +607,17 @@ final class TimerStore {
                 cancel(c,t);pauseRun(t,now);clearEvent(c,t);break;
             case "resetTool":
                 if(!TimerTool.finite(t)||needsAttention(t)||quotaExhausted(t))return;
-                cancel(c,t);clearEvent(c,t);TimerTool.reset(t);
+                validateStartPlan(t,now);cancel(c,t);clearEvent(c,t);TimerTool.reset(t);
                 if(TimerTool.exhausted(t))endToolRun(t);else startRun(t,now);break;
             case "resetQuota":
                 if(!t.optBoolean("quota")||needsAttention(t))return;
-                cancel(c,t);clearEvent(c,t);put(t,"quotaUsed",0);put(t,"snoozed",false);
+                validateStartPlan(t,now);cancel(c,t);clearEvent(c,t);put(t,"quotaUsed",0);put(t,"snoozed",false);
                 if(quotaExhausted(t))stopRunning(t);else if(finiteWheelExhausted(c,t))endWheelRun(t);else if(TimerTool.exhausted(t))endToolRun(t);else startRun(t,now);break;
             case "startNow":
                 if(!"scheduled".equals(state))return;
+                // Validate an early start before cancelling the existing scheduled wake-up.
+                if(clockEnd(t)&&t.optLong("plannedEndAt")>0&&t.optLong("plannedEndAt")<=now)throw new IllegalArgumentException("End date and time must be after the start");
+                if(clockEnd(t)&&t.optLong("plannedEndAt")==0)plannedClockEnd(t,now);
                 cancel(c,t);beginRun(t,now);break;
             case "resume":
                 if(!"paused".equals(state)&&!"stopped".equals(state))return;
