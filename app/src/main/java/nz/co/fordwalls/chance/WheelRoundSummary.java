@@ -20,7 +20,7 @@ final class WheelRoundSummary {
         return out;
     }
     static void record(JSONObject timer,WheelStore.Spin spin){
-        List<String> names=names(timer);names.add(spin.options.names.get(spin.winner));
+        List<String> names=names(timer);names.add(spin.label);
         JSONArray saved=new JSONArray();for(String name:names)saved.put(name);
         TimerStore.put(timer,"spinNames",saved);
     }

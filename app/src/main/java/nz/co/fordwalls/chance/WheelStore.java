@@ -134,16 +134,17 @@ final class WheelStore {
     }
     static void delete(Context c,String id){JSONArray a=read(c),b=new JSONArray();for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&!r.optString("id").equals(id))b.put(r);}save(c,b);}
     static final class Spin {
-        final String result;final WheelModel.Options options;final int winner;
-        Spin(String result,WheelModel.Options options,int winner){this.result=result;this.options=options;this.winner=winner;}
+        final String result,label;final WheelModel.Options options;final int winner;
+        Spin(String result,WheelModel.Options options,int winner){this(result,options,winner,options.names.get(winner));}
+        Spin(String result,WheelModel.Options options,int winner,String label){this.result=result;this.options=options;this.winner=winner;this.label=label;}
     }
     /** Mutates only the in-memory records; caller persists the wheel and timer together. */
     static Spin spin(Choice w,Random rng){
-        WheelModel.Options o=w.options();int winner=o.winner(rng);String name=o.names.get(winner),result=name;
+        WheelModel.Options o=w.options();int winner=o.winner(rng);String name=o.names.get(winner),label=w.linked?name:WheelModel.resolveLabel(name,rng),result=label;
         if(w.linked){ArrayList<WheelModel.Item> items=items(w.record);int i=o.indices.get(winner);WheelModel.Item item=items.get(i).move(w.add,w.returnToStock());
             items.set(i,item);TimerStore.put(w.record,"items",itemsJson(items));
             result=(w.add?"Added: ":"Removed: ")+name+"\n"+(!w.add?(w.returnToStock()?"Returned to Add stock\n":"Used up (not returned)\n"):"")+WheelModel.stockText(item);
         }else if(w.removeWinner()){Set<Integer> removed=w.removed();removed.add(o.indices.get(winner));TimerStore.put(w.record,"removed",WheelModel.encodeRemoved(removed));}
-        return new Spin(result,o,winner);
+        return new Spin(result,o,winner,label);
     }
 }

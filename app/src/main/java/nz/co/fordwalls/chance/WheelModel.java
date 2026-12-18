@@ -52,6 +52,15 @@ final class WheelModel {
         boolean ready(){return !names.isEmpty();}
         int winner(Random rng){if(!ready())throw new IllegalArgumentException("This wheel has no eligible options");return Chance.weighted(weights,rng);}
     }
+    /** Resolve only the chosen ordinary wheel option, leaving stock identities and weights intact. */
+    static void validateLabel(String label){
+        Templates.validate(label);
+        if(Templates.hasTracked(label)||Templates.hasQuota(label))throw new IllegalArgumentException("Use ordinary number ranges on wheels; tracked ranges belong in timer tasks or consequences.");
+    }
+    static String resolveLabel(String label,Random rng){
+        try{validateLabel(label);return Templates.expand(label,rng);}
+        catch(IllegalArgumentException ignored){return label;} // Older/imported labels must not abort an alarm.
+    }
     static Options regular(String raw){return regular(raw,Collections.emptySet());}
     static Options regular(String raw,Set<Integer> removed){
         List<String> lines=Chance.lines(raw);if(lines.size()>MAX)throw new IllegalArgumentException("Maximum 100 wheel options");

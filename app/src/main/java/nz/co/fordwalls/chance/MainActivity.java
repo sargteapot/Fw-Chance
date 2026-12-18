@@ -444,7 +444,7 @@ public class MainActivity extends Activity {
         boolean adding=canAddMore!=null;
         LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(12));
         String[] split=weighted?original.split("\\|",-1):new String[]{original};
-        EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template?"e.g. Do (5-10) push-ups":"Enter an item");
+        EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template||weighted?"e.g. Do (5-10) push-ups":"Enter an item");
         CheckBox customWeight=weighted&&adding?check(body,"Enter a weight for each option",false):null;
         LinearLayout weightPanel=col();if(weighted)body.addView(weightPanel);
         EditText weightField=weighted?field(weightPanel,"Weight (1 = normal; 0 = disabled)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
@@ -452,22 +452,22 @@ public class MainActivity extends Activity {
         if(customWeight!=null)weightPanel.setVisibility(View.GONE);
         TextView addedStatus=adding?text("Press Enter or Add to keep adding. Tap Done when finished.",13,MUTED,false):null;
         if(adding)body.addView(addedStatus);
-        TextView preview=template?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
-        if(template){
+        TextView preview=template||weighted?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
+        if(template||weighted){
             body.addView(preview);
             secondary(body,"+ Insert random number",()->{
                 LinearLayout range=col();range.setPadding(dp(20),dp(8),dp(20),0);
                 signHint(range);
                 EditText lo=signedNum(range,"Minimum","5"),hi=signedNum(range,"Maximum","10");
-                RadioGroup tracking=options(range,new String[]{"Independent random result","Count towards running balance","Count towards total quota"},0);
+                RadioGroup tracking=weighted?null:options(range,new String[]{"Independent random result","Count towards running balance","Count towards total quota"},0);
                 ScrollView rangeScroll=new ScrollView(this);rangeScroll.addView(range);
                 AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Random number range").setView(rangeScroll).setNegativeButton("Cancel",null).setPositiveButton("Insert",null).create();
                 dlg.show();styleEditorDialog(dlg);dlg.getButton(-1).setOnClickListener(v->{try{
                     long a=number(lo,-1000000000,1000000000),b=number(hi,-1000000000,1000000000);if(a>b)throw new IllegalArgumentException("Minimum must not exceed maximum");
-                    int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(selected(tracking)==1?"balance:":selected(tracking)==2?"quota:":"")+a+"-"+b+")");dlg.dismiss();
+                    int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(tracking!=null&&selected(tracking)==1?"balance:":tracking!=null&&selected(tracking)==2?"quota:":"")+a+"-"+b+")");dlg.dismiss();
                 }catch(IllegalArgumentException e){error(e.getMessage());}});
             });
-            secondary(body,"Preview random result",()->{Templates.validate(val(entry));preview.setText(((Templates.hasTracked(val(entry))||Templates.hasQuota(val(entry)))?"Sample before limits: ":"Example: ")+Templates.expand(val(entry)));});
+            secondary(body,"Preview random result",()->{if(weighted)WheelModel.validateLabel(val(entry));else Templates.validate(val(entry));preview.setText(((Templates.hasTracked(val(entry))||Templates.hasQuota(val(entry)))?"Sample before limits: ":"Example: ")+Templates.expand(val(entry)));});
         }
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
@@ -484,6 +484,7 @@ public class MainActivity extends Activity {
             String value=val(entry);if(value.isEmpty()||value.contains("\n")||value.contains("\r"))throw new IllegalArgumentException("Enter a single, non-empty item");
             if(template)Templates.validate(value);
             if(weighted){
+                WheelModel.validateLabel(value);
                 if(value.contains("|"))throw new IllegalArgumentException("Use a label without |");
                 double w=Picker.weight(val(weightField));
                 if(w!=1)value+=" | "+Double.toString(w);
@@ -550,7 +551,7 @@ public class MainActivity extends Activity {
             dlg.getButton(-1).setOnClickListener(v->{try{
                 ArrayList<String> list=new ArrayList<>();for(String s:val(e).split("\\r?\\n"))if(!s.trim().isEmpty())list.add(s.trim());
                 if(list.size()>limit)throw new IllegalArgumentException("Too many entries");
-                for(String s:list){if(template)Templates.validate(s);if(weighted)parseWeight(s);}
+                for(String s:list){if(template)Templates.validate(s);if(weighted){parseWeight(s);WheelModel.validateLabel(s.split("\\|",-1)[0].trim());}}
                 set(String.join("\n",list));changed.run();dlg.dismiss();
             }catch(IllegalArgumentException ex){e.setError(ex.getMessage());}});
         }
@@ -935,11 +936,11 @@ public class MainActivity extends Activity {
         reset.setOnClickListener(v->{removed.clear();persist.run();wheel.rotation=0;refresh.run();});
         refresh.run();
         spin.setOnClickListener(v->{try{
-            WheelModel.Options options=WheelModel.regular(entries.raw(),removed);int winner=options.winner(Chance.RNG);String value=options.names.get(winner);
+            WheelModel.Options options=WheelModel.regular(entries.raw(),removed);int winner=options.winner(Chance.RNG);String value=WheelModel.resolveLabel(options.names.get(winner),Chance.RNG);
             // Save the removed option and result before animation; closing cannot reroll it.
             if(remove.isChecked())removed.add(options.indices.get(winner));persist.run();TimerStore.history(this,"Wheel",value);
             busy[0]=true;spin.setEnabled(false);reset.setEnabled(false);remove.setEnabled(false);save.setEnabled(false);load.setEnabled(false);entries.setEnabled(false);
-            animateSpin(wheel,new WheelStore.Spin(value,options,winner),()->{outcome.setText(value);if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);load.setEnabled(true);entries.setEnabled(true);refresh.run();});
+            animateSpin(wheel,new WheelStore.Spin(value,options,winner,value),()->{outcome.setText(value);if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);load.setEnabled(true);entries.setEnabled(true);refresh.run();});
         }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}});
     }
     private void nameDraftWheel(String raw,boolean removeWinner,Set<Integer> removed){
@@ -1108,7 +1109,7 @@ public class MainActivity extends Activity {
         Button finish=button("Finish round",false,()->{TimerStore.command(this,id,event,"finishWheel");JSONObject after=TimerStore.find(TimerStore.timers(this),id);if(after!=null&&TimerStore.needsAttention(after))openAlarm(after);else show("Timers");});space(c,8);c.addView(finish);
         if(!spin.isEnabled())c.addView(text("No eligible options remain. Finish this round to continue.",14,MUTED,false));
         spin.setOnClickListener(v->{try{WheelStore.Spin draw=TimerStore.spinWheel(this,id,event);spin.setEnabled(false);finish.setEnabled(false);wheelAnimating=true;animateSpin(wheel,draw,()->{
-            wheelAnimating=false;outcome.setText(draw.options.names.get(draw.winner));WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
+            wheelAnimating=false;outcome.setText(draw.label);WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
             JSONObject now=TimerStore.find(TimerStore.timers(this),id);boolean more=now!=null&&"wheel".equals(now.optString("state"))&&event.equals(now.optString("event"));
             boolean task=now!=null&&"task".equals(now.optString("state"));
             next.setText(more?"Next spin ("+now.optInt("spinsLeft")+" left)":task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);
@@ -1367,6 +1368,7 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 17",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 18",14,MUTED,false));
     }
 }
+

@@ -68,3 +68,6 @@ Under **Completion deadline**, enable **Set a time limit** and **Hide completion
 
 ### Compact wheel task results
 After the last spin or an early Finish round, the task shows the wheel name, a compact list of each winning item (repeated names grouped with their count), and the total spins added, removed or selected. Linked collections show the final aggregate stock totals once beneath the list, not a stock report after every item. The final summary is persisted together with the completion deadline and used for the task outcome and notification. Detailed single-spin records remain in History. Existing unfinished wheel rounds recover their previously spun labels on upgrade.
+
+### Random ranges in wheel labels
+Ordinary wheel entries may contain ranges such as `Do (1-10) squats` or `Change (-5-4)`. Each winning spin resolves independent ranges once and records the resolved result; wheel labels, weights, removal indices and templates remain unchanged. Linked collection labels remain literal stock identities. Tracked balance/quota ranges belong in timer tasks and consequences.
