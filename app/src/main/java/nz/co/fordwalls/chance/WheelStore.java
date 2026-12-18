@@ -39,6 +39,38 @@ final class WheelStore {
     static Set<String> selectedIds(JSONArray configured){
         Set<String> ids=new HashSet<>();if(configured!=null)for(int i=0;i<configured.length();i++)ids.add(configured.optString(i));return ids;
     }
+    /** A timer can pin one named wheel or one paired collection/direction, even when empty. */
+    static final class AlarmTarget {
+        final String id,label;
+        AlarmTarget(String id,String label){this.id=id;this.label=label;}
+    }
+    static List<AlarmTarget> alarmTargets(JSONArray records){
+        List<AlarmTarget> out=new ArrayList<>();
+        for(int i=0;i<records.length();i++){
+            JSONObject r=records.optJSONObject(i);if(r==null)continue;
+            String id=r.optString("id"),name=r.optString("name");
+            if(r.optBoolean("collection")){
+                out.add(new AlarmTarget(WheelAlarmChoice.id(id,WheelAlarmChoice.ADD),name+" — Add only"));
+                out.add(new AlarmTarget(WheelAlarmChoice.id(id,WheelAlarmChoice.REMOVE),name+" — Remove only"));
+                out.add(new AlarmTarget(WheelAlarmChoice.id(id,WheelAlarmChoice.BOTH),name+" — Random Add / Remove"));
+            }else out.add(new AlarmTarget(id,name));
+        }
+        return out;
+    }
+    /** Preselect an existing timer's sole logical target, including a legacy paired selection. */
+    static String singleTargetId(JSONArray records,JSONArray configured){
+        Set<String> ids=selectedIds(configured);String single="";
+        for(int i=0;i<records.length();i++){
+            JSONObject r=records.optJSONObject(i);if(r==null)continue;
+            String base=r.optString("id"),id=r.optBoolean("collection")?WheelAlarmChoice.id(base,WheelAlarmChoice.mode(base,ids)):ids.contains(base)?base:"";
+            if(!id.isEmpty()){if(!single.isEmpty())return "";single=id;}
+        }
+        return single;
+    }
+    static JSONArray specificSelection(JSONArray records,String id){
+        for(AlarmTarget target:alarmTargets(records))if(target.id.equals(id))return new JSONArray().put(id);
+        throw new IllegalArgumentException("Choose a specific saved wheel");
+    }
     static Choice ready(Choice w){return w.options().ready()?w:null;}
     static List<List<Choice>> alarmGroups(JSONArray records,JSONArray configured){
         Set<String> ids=selectedIds(configured);List<List<Choice>> groups=new ArrayList<>();
