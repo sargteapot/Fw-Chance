@@ -33,7 +33,9 @@ public class MainActivity extends Activity {
     private LinearLayout root,content,nav;
     private String screen="Home";
     private String alarmTimerId="",alarmEvent="",savedWheelId="",taskId="",taskEvent="",seenAlarmEvent="";
-    private boolean wheelAnimating=false;
+    private boolean wheelAnimating=false,explicitWidgetLaunch=false;
+    private String selectedSequenceId="";
+    private int widgetDiceCount=0,widgetDiceSides=0;
     private TextView taskCountdown;
     private Runnable wheelWaitRefresh;
     private int taskHistoryFilter=0,taskHistoryLimit=50;
@@ -61,13 +63,18 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         TimerStore.createChannels(this);
-        if(b!=null){screen=b.getString("screen","Home");taskId=b.getString("taskId","");taskEvent=b.getString("taskEvent","");alarmTimerId=b.getString("alarmId","");alarmEvent=b.getString("alarmEvent","");savedWheelId=b.getString("savedWheelId","");taskHistoryFilter=b.getInt("historyFilter",0);seenAlarmEvent=b.getString("seenAlarmEvent","");}
-        if(!Arrays.asList("Home","Timers","History","Settings","Task","Outcome","Task history","Alarm","Alarm wheel","Saved wheels","Saved spin","Wheel","Cards","Sequence run","Wheel sequences").contains(screen))screen="Home";
+        if(b!=null){selectedSequenceId=b.getString("selectedSequenceId","");widgetDiceCount=b.getInt("widgetDiceCount",0);widgetDiceSides=b.getInt("widgetDiceSides",0);screen=b.getString("screen","Home");taskId=b.getString("taskId","");taskEvent=b.getString("taskEvent","");alarmTimerId=b.getString("alarmId","");alarmEvent=b.getString("alarmEvent","");savedWheelId=b.getString("savedWheelId","");taskHistoryFilter=b.getInt("historyFilter",0);seenAlarmEvent=b.getString("seenAlarmEvent","");}
+        if(!Arrays.asList("Home","Timers","History","Settings","Task","Outcome","Task history","Alarm","Alarm wheel","Saved wheels","Saved spin","Wheel","Cards","Sequence run","Wheel sequences","Sequence","Widgets","Number","Dice","Picker","Coin","Shuffle","Teams","Colours").contains(screen))screen="Home";
         show(screen);if(b==null&&getIntent().getData()!=null)routeIntent(getIntent());
     }
-    @Override protected void onSaveInstanceState(Bundle b){b.putString("screen",screen);b.putString("taskId",taskId);b.putString("taskEvent",taskEvent);b.putString("alarmId",alarmTimerId);b.putString("alarmEvent",alarmEvent);b.putString("savedWheelId",savedWheelId);b.putInt("historyFilter",taskHistoryFilter);b.putString("seenAlarmEvent",seenAlarmEvent);super.onSaveInstanceState(b);}
+    @Override protected void onSaveInstanceState(Bundle b){b.putString("selectedSequenceId",selectedSequenceId);b.putInt("widgetDiceCount",widgetDiceCount);b.putInt("widgetDiceSides",widgetDiceSides);b.putString("screen",screen);b.putString("taskId",taskId);b.putString("taskEvent",taskEvent);b.putString("alarmId",alarmTimerId);b.putString("alarmEvent",alarmEvent);b.putString("savedWheelId",savedWheelId);b.putInt("historyFilter",taskHistoryFilter);b.putString("seenAlarmEvent",seenAlarmEvent);super.onSaveInstanceState(b);}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);routeIntent(i);}
     private void routeIntent(Intent i){Uri u=i.getData();
+        if(u!=null&&"shortcut".equals(u.getHost())){
+            try{TimerStore.restore(this,false);explicitWidgetLaunch=true;openShortcut(ShortcutTarget.parse(i.getStringExtra(ChanceWidget.TARGET)));}
+            catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());show("Widgets");}
+            return;
+        }
         if(u!=null&&u.getPathSegments().size()==2){String id=u.getPathSegments().get(0),event=u.getPathSegments().get(1);
             if("alarm".equals(u.getHost())){JSONObject t=TimerStore.find(TimerStore.timers(this),id);if(t!=null&&event.equals(t.optString("event"))){if(!(focusPage(screen)&&id.equals(focusId())&&event.equals(seenAlarmEvent)))openAlarm(t);return;}}
             if("wheelwait".equals(u.getHost())){if("sequence".equals(id))show("Sequence run");else if("scratch".equals(id))show("Wheel");else{savedWheelId=id;show("Saved spin");}return;}
@@ -101,13 +108,15 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();visible=true;TimerStore.restore(this,false);
         JSONObject wheelTimer="Alarm wheel".equals(screen)?TimerStore.find(TimerStore.timers(this),alarmTimerId):null;
-        if("Alarm wheel".equals(screen)&&(wheelTimer==null||!"wheel".equals(wheelTimer.optString("state"))||!alarmEvent.equals(wheelTimer.optString("event")))){
+        if(explicitWidgetLaunch){
+            JSONObject pending=TimerStore.newestAlarm(this,TimerStore.timers(this),System.currentTimeMillis());if(pending!=null)seenAlarmEvent=pending.optString("event");explicitWidgetLaunch=false;
+        }else if("Alarm wheel".equals(screen)&&(wheelTimer==null||!"wheel".equals(wheelTimer.optString("state"))||!alarmEvent.equals(wheelTimer.optString("event")))){
             if(wheelTimer!=null&&TimerStore.needsAttention(wheelTimer))openAlarm(wheelTimer);else show("Timers");
         }else if(!maybeFocusAlarm(TimerStore.timers(this),true)&&Arrays.asList("Timers","Settings","Saved wheels","Saved spin","Sequence run","Wheel","Alarm wheel").contains(screen))show(screen);
-        handler.removeCallbacks(ticker);handler.post(ticker);
+        ChanceWidget.updateAll(this);handler.removeCallbacks(ticker);handler.post(ticker);
     }
-    @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);super.onPause();}
-    @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Edit sequence".equals(screen)||"Sequence run".equals(screen))show("Wheel sequences");else if("Wheel sequences".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
+    @Override protected void onPause(){visible=false;handler.removeCallbacks(ticker);ChanceWidget.updateAll(this);super.onPause();}
+    @Override public void onBackPressed(){if(Arrays.asList("Edit timer","Alarm","Alarm wheel","Task","Outcome").contains(screen))show("Timers");else if("Task history".equals(screen))show("History");else if("Saved spin".equals(screen)||"Edit wheel".equals(screen)||"Edit collection".equals(screen))show("Saved wheels");else if("Edit sequence".equals(screen)||"Sequence run".equals(screen)||"Sequence".equals(screen))show("Wheel sequences");else if("Wheel sequences".equals(screen))show("Saved wheels");else if("Saved wheels".equals(screen))show("Wheel");else if(!"Home".equals(screen))show("Home");else super.onBackPressed();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private android.content.SharedPreferences prefs(){return TimerStore.prefs(this);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -171,6 +180,7 @@ public class MainActivity extends Activity {
     private void result(TextView t,String tool,String s){t.setText(s);TimerStore.history(this,tool,s);if(prefs().getBoolean("haptics",true))t.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
     private TextView resultBox(LinearLayout l){TextView t=text("Ready",30,TEXT,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(22),dp(12),dp(22));t.setTextIsSelectable(true);t.setBackground(bg(FIELD,16));l.addView(t,new LinearLayout.LayoutParams(-1,-2));secondary(l,"Copy result",()->{if("Ready".contentEquals(t.getText())){error("Generate a result first");return;}copy(t.getText().toString());});return t;}
     private void show(String destination){
+        if(!"Dice".equals(destination)){widgetDiceCount=0;widgetDiceSides=0;}
         if(!"Alarm wheel".equals(destination))wheelAnimating=false;screen=destination;wheelWaitRefresh=null;statusViews.clear();runViews.clear();boolean focused=focusPage(destination);
         boolean lockScreen=focused&&TimerStore.fullScreenEnabled(this);
         if(Build.VERSION.SDK_INT>=27){setShowWhenLocked(lockScreen);setTurnScreenOn(lockScreen);}else if(lockScreen)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED|WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED|WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
@@ -181,7 +191,9 @@ public class MainActivity extends Activity {
         LinearLayout header=row();header.setPadding(dp(18),dp(10),dp(18),dp(10));
         if(!Arrays.asList("Home","Timers","History","Settings").contains(destination)){Button back=button("‹",false,()->onBackPressed());back.setContentDescription("Back");header.addView(back,new LinearLayout.LayoutParams(dp(42),dp(42)));spaceHorizontal(header);}
         TextView brand=text("FW",19,accent,true);header.addView(brand);TextView title=text(" CHANCE",19,TEXT,true);header.addView(title);
-        View filler=new View(this);header.addView(filler,new LinearLayout.LayoutParams(0,1,1));TextView sub=text(destination,13,MUTED,true);header.addView(sub);root.addView(header);
+        View filler=new View(this);header.addView(filler,new LinearLayout.LayoutParams(0,1,1));TextView sub=text(destination,13,MUTED,true);sub.setMaxLines(1);sub.setMaxWidth(dp(105));sub.setEllipsize(android.text.TextUtils.TruncateAt.END);header.addView(sub);
+        if(currentShortcut()!=null&&!"Dice".equals(destination)){spaceHorizontal(header);Button widget=button("▦",false,()->addWidget(currentShortcut()));widget.setContentDescription("Add home-screen widget for "+destination);header.addView(widget,new LinearLayout.LayoutParams(dp(40),dp(42)));}
+        root.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=col();content.setPadding(dp(18),dp(10),dp(18),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav=row();nav.setPadding(dp(8),dp(7),dp(8),dp(7));nav.setBackgroundColor(CARD);
         for(String tab:new String[]{"Home","Timers","History","Settings"}){
@@ -194,16 +206,66 @@ public class MainActivity extends Activity {
             case "Number":numberTool();break;case "Dice":diceTool();break;case "Wheel":wheelTool();break;
             case "Alarm":alarmPage();break;case "Task":taskPage();break;case "Outcome":outcomePage();break;case "Task history":taskHistoryPage();break;
             case "Wheel sequences":sequencesPage();break;case "Sequence run":manualSequencePage();break;case "Saved wheels":savedWheelsPage();break;case "Saved spin":savedSpinPage();break;case "Alarm wheel":alarmWheelPage();break;
+            case "Widgets":widgetsPage();break;case "Sequence":sequenceShortcutPage();break;
             case "Picker":pickerTool();break;case "Shuffle":listTool("Shuffle");break;case "Teams":listTool("Teams");break;
             case "Coin":coinTool();break;case "Colours":colourTool();break;case "Cards":cardTool();break;
         }
+    }
+    private void addWidget(ShortcutTarget target){
+        Intent setup=new Intent(this,WidgetConfigureActivity.class);if(target!=null)setup.putExtra(ChanceWidget.TARGET,target.json().toString());startActivity(setup);
+    }
+    private ShortcutTarget currentShortcut(){
+        if("Saved spin".equals(screen)&&!savedWheelId.isEmpty()){WheelStore.Choice w=WheelStore.choice(WheelStore.read(this),savedWheelId);return w==null?null:new ShortcutTarget("wheel",w.id,w.name);}
+        if("Sequence".equals(screen)&&!selectedSequenceId.isEmpty()){JSONObject cfg=WheelSequence.definition(this,selectedSequenceId);return cfg==null?null:new ShortcutTarget("sequence",selectedSequenceId,cfg.optString("name"));}
+        if("Sequence run".equals(screen)){JSONObject run=WheelSequence.manual(this);if(run!=null&&!run.optString("sequenceId").isEmpty())return new ShortcutTarget("sequence",run.optString("sequenceId"),run.optString("name"));}
+        return Arrays.asList(ShortcutTarget.TOOLS).contains(screen)?ShortcutTarget.tool(screen):null;
+    }
+    private void openShortcut(ShortcutTarget target){
+        if(!target.available(WheelStore.read(this),WheelSequence.read(this),ChanceWidget.timers(this)))throw new IllegalArgumentException("That destination was removed. Choose another widget destination.");
+        widgetDiceCount=0;widgetDiceSides=0;
+        switch(target.kind){
+            case "tool":if("New timer".equals(target.id))timerEditor(null);else show(target.id);return;
+            case "dice":widgetDiceCount=target.count;widgetDiceSides=target.sides;show("Dice");return;
+            case "wheel":
+                if(target.id.endsWith(":both")&&WheelStore.choice(WheelStore.read(this),target.id)==null){
+                    WheelStore.Choice w=WheelStore.chooseAlarm(WheelStore.read(this),new JSONArray().put(target.id),Chance.RNG);if(w==null){show("Saved wheels");error("No eligible Add or Remove stock for this collection");return;}savedWheelId=w.id;
+                }else savedWheelId=target.id;
+                show("Saved spin");return;
+            case "sequence":
+                selectedSequenceId=target.id;
+                if(ShortcutTarget.resumeSequence(target,WheelSequence.manual(this)))show("Sequence run");else show("Sequence");return;
+            case "timer":
+                JSONObject timer=TimerStore.find(TimerStore.timers(this),target.id);
+                if(TimerStore.needsAttention(timer))openAlarm(timer);else timerEditor(timer);return;
+            default:throw new IllegalArgumentException("Unknown widget destination");
+        }
+    }
+    private void widgetsPage(){
+        heading(content,"Home-screen widgets","One tap opens the tool, wheel, dice preset or sequence you choose.");LinearLayout c=card(content);
+        if(!ChanceWidget.supported(this)){c.addView(text("Home-screen widgets are unavailable on this device.",15,MUTED,false));return;}
+        action(c,"Add a widget",()->addWidget(null));c.addView(text("You can also long-press your home screen → Widgets → FW Chance shortcut. Use the small menu on a widget to change its destination or name.",14,MUTED,false));
+        c.addView(text("Dice presets open ready to roll. Sequence widgets resume their matching active run or show that sequence's Start screen. Widgets keep existing wheel waits and stock rules.",14,MUTED,false));
+        for(int id:android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetIds(new ComponentName(this,ChanceWidget.class))){
+            JSONObject cfg=ChanceWidget.config(this,id);String name="Choose destination";
+            try{ShortcutTarget target=ShortcutTarget.parse(cfg.optJSONObject("target"));name=ShortcutTarget.widgetTitle(cfg.optString("label"),target,WheelStore.read(this),WheelSequence.read(this),ChanceWidget.timers(this));}catch(IllegalArgumentException ignored){}
+            LinearLayout item=card(content);item.addView(text(name,18,TEXT,true));secondary(item,"Change widget",()->startActivity(ChanceWidget.setup(this,id)));
+        }
+    }
+    private void sequenceShortcutPage(){
+        JSONObject cfg=WheelSequence.definition(this,selectedSequenceId);
+        if(cfg==null){heading(content,"Sequence unavailable","");action(content,"Choose a sequence",()->show("Wheel sequences"));return;}
+        heading(content,cfg.optString("name"),"Wheel sequence");LinearLayout c=card(content);List<JSONObject> stages=WheelSequence.rows(WheelSequence.arr(cfg,"stages"));
+        for(int i=0;i<stages.size();i++)c.addView(text(WheelSequence.stageName(stages.get(i),i),16,TEXT,true));
+        JSONObject run=WheelSequence.manual(this);
+        if(run!=null&&!run.optBoolean("done")&&selectedSequenceId.equals(run.optString("sequenceId")))action(c,"Resume sequence",()->show("Sequence run"));
+        action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Edit sequence",()->editSequence(cfg));secondary(c,"Add home-screen widget",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
     }
     private void home(){
         heading(content,"Tools","");
         LinearLayout hero=card(content);hero.setBackground(bg(0xff203b53,20));
         hero.addView(text("Random timers",24,TEXT,true));space(hero,6);
         int active=0;for(JSONObject t:TimerStore.timers(this))if("running".equals(t.optString("state"))||"waiting".equals(t.optString("state"))||"task".equals(t.optString("state"))||"wheel".equals(t.optString("state")))active++;
-        hero.addView(text(active+" active • Works in the background",14,MUTED,false));action(hero,"Manage timers",()->show("Timers"));
+        hero.addView(text(active+" active • Works in the background",14,MUTED,false));action(hero,"Manage timers",()->show("Timers"));secondary(hero,"Home-screen widgets",()->show("Widgets"));
         String[][] items={{"#","Number","Any range"},{"⚄","Dice","Roll dice"},{"◉","Wheel","Spin the wheel"},{"✓","Picker","Pick an item"},{"◒","Coin","Heads or tails"},{"↝","Shuffle","Random order"},{"♟","Teams","Make groups"},{"◈","Colours","Palettes"},{"♠","Cards","Draw cards"},{"◉","Wheel sequences","Chain saved wheels"}};
         for(int i=0;i<items.length;i+=2){
             LinearLayout rr=row();rr.setGravity(Gravity.TOP);content.addView(rr);for(int j=i;j<Math.min(i+2,items.length);j++){
@@ -990,7 +1052,7 @@ public class MainActivity extends Activity {
     private void diceTool(){
         heading(content,"Dice roller","");LinearLayout setup=card(content);
         setup.addView(text("Choose dice",18,TEXT,true));space(setup,10);
-        int lastSides;try{lastSides=Integer.parseInt(saved("dice.sides","6"));}catch(NumberFormatException e){lastSides=6;}
+        int lastSides;try{lastSides=widgetDiceSides>0?widgetDiceSides:Integer.parseInt(saved("dice.sides","6"));}catch(NumberFormatException e){lastSides=6;}
         int[] common={4,6,8,10,12,20,100};boolean standard=false;for(int s:common)if(lastSides==s)standard=true;
         final int[] chosen={standard?lastSides:0};ArrayList<Button> presets=new ArrayList<>();
         LinearLayout first=row(),second=row();setup.addView(first);space(setup,7);setup.addView(second);space(setup,12);
@@ -998,8 +1060,9 @@ public class MainActivity extends Activity {
         Runnable paintPresets=()->{for(int i=0;i<presets.size();i++){int side=i<common.length?common[i]:0;Button b=presets.get(i);boolean active=side==chosen[0];b.setTextColor(active?BG:TEXT);b.setBackground(ripple(active?accent:SECONDARY,12));b.setSelected(active);}custom.setVisibility(chosen[0]==0?View.VISIBLE:View.GONE);};
         for(int i=0;i<8;i++){final int s=i<common.length?common[i]:0;LinearLayout r=i<4?first:second;if(i%4!=0)spaceHorizontal(r);Button b=button(s==0?"Custom":"D"+s,false,()->{chosen[0]=s;paintPresets.run();});presets.add(b);weight(r,b);}paintPresets.run();
         setup.addView(text("Number of dice",13,MUTED,true));space(setup,5);LinearLayout countRow=row();setup.addView(countRow);
-        EditText qty=new EditText(this);qty.setTextColor(TEXT);qty.setTextSize(20);qty.setGravity(Gravity.CENTER);qty.setSingleLine(true);qty.setInputType(InputType.TYPE_CLASS_NUMBER);qty.setText(saved("dice.qty","2"));qty.setBackground(bg(FIELD,12));qty.setContentDescription("Number of dice");
+        EditText qty=new EditText(this);qty.setTextColor(TEXT);qty.setTextSize(20);qty.setGravity(Gravity.CENTER);qty.setSingleLine(true);qty.setInputType(InputType.TYPE_CLASS_NUMBER);qty.setText(widgetDiceCount>0?Integer.toString(widgetDiceCount):saved("dice.qty","2"));qty.setBackground(bg(FIELD,12));qty.setContentDescription("Number of dice");
         Button minus=button("−",false,()->{int n=count(qty,100);if(n>1)qty.setText(""+(n-1));});minus.setContentDescription("Remove one die");countRow.addView(minus,new LinearLayout.LayoutParams(dp(52),dp(48)));spaceHorizontal(countRow);countRow.addView(qty,new LinearLayout.LayoutParams(0,dp(48),1));spaceHorizontal(countRow);Button plus=button("+",false,()->{int n=count(qty,100);if(n<100)qty.setText(""+(n+1));});plus.setContentDescription("Add one die");countRow.addView(plus,new LinearLayout.LayoutParams(dp(52),dp(48)));
+        secondary(setup,"Add this dice setup to home screen",()->{int n=count(qty,100),s=chosen[0]==0?(int)number(sides,2,1000000):chosen[0];addWidget(ShortcutTarget.dice(n,s));});
         LinearLayout outcome=card(content);TextView total=text("—",40,accent,true);total.setGravity(Gravity.CENTER);outcome.addView(total);
         TextView label=text("Total",14,MUTED,true);label.setGravity(Gravity.CENTER);outcome.addView(label);
         LinearLayout grid=col();outcome.addView(grid);TextView individual=text("Roll to see results",15,MUTED,false);individual.setGravity(Gravity.CENTER);individual.setTextIsSelectable(true);outcome.addView(individual);
@@ -1008,6 +1071,7 @@ public class MainActivity extends Activity {
         secondary(outcome,"Copy result",()->{if(last[0].isEmpty())error("Roll first");else copy(last[0]);});
         roll.setOnClickListener(v->{try{
             final int n=count(qty,100),s=chosen[0]==0?(int)number(sides,2,1000000):chosen[0];
+            if(widgetDiceCount>0){widgetDiceCount=n;widgetDiceSides=s;}
             remember("dice.qty",val(qty));remember("dice.sides",""+s);List<Long> finalRoll=Chance.numbers(1,s,n,false);roll.setEnabled(false);
             Runnable animate=new Runnable(){int frame=0;public void run(){
                 if(!"Dice".equals(screen)||!visible||!outcome.isAttachedToWindow()){roll.setEnabled(true);return;}
@@ -1115,7 +1179,7 @@ public class MainActivity extends Activity {
             List<JSONObject> stages=WheelSequence.rows(WheelSequence.arr(cfg,"stages"));List<String> names=new ArrayList<>();
             for(int i=0;i<stages.size();i++)names.add(WheelSequence.stageName(stages.get(i),i));
             c.addView(text(String.join(" → ",names),14,MUTED,false));
-            action(c,"Start sequence",()->startSequence(cfg));
+            action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Add home-screen widget",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
             LinearLayout actions=row();space(c,8);c.addView(actions);weight(actions,button("Edit",false,()->editSequence(cfg)));spaceHorizontal(actions);
             weight(actions,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete sequence?").setMessage("Future timer rounds using this sequence will stop. An already open round can finish.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,b)->{WheelSequence.delete(this,cfg.optString("id"));show("Wheel sequences");}).show()));
         }
@@ -1666,8 +1730,10 @@ public class MainActivity extends Activity {
         if(matches==0)content.addView(text("No matching tasks yet.",15,MUTED,false));if(matches>shown)secondary(content,"Show more ("+shown+" of "+matches+")",()->{taskHistoryLimit+=50;show("Task history");});
         if(history.length()>0)secondary(content,"Clear task history",()->new AlertDialog.Builder(this).setTitle("Clear all task outcomes?").setMessage("General result history will remain.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{prefs().edit().putString("task.history","[]").commit();show("Task history");}).show());
     }
+    private String appVersion(){try{android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);return "Build "+info.versionCode+" • "+info.versionName;}catch(android.content.pm.PackageManager.NameNotFoundException e){return "FW Chance";}}
     private void settingsPage(){
         heading(content,"Settings","Personalise FW Chance.");permissionCard();LinearLayout c=card(content);
+        secondary(c,"Home-screen widgets",()->show("Widgets"));
         c.addView(text("Appearance",18,TEXT,true));CheckBox red=check(c,"Mustang Red accent",prefs().getBoolean("red",false));red.setOnCheckedChangeListener((b,v)->{prefs().edit().putBoolean("red",v).apply();show("Settings");});
         CheckBox haptic=check(c,"Haptic feedback",prefs().getBoolean("haptics",true));haptic.setOnCheckedChangeListener((b,v)->prefs().edit().putBoolean("haptics",v).apply());
         LinearLayout sound=card(content);sound.addView(text("Alarm sound",18,TEXT,true));space(sound,8);
@@ -1684,7 +1750,7 @@ public class MainActivity extends Activity {
         d.addView(text("Swiping away the app does not cancel scheduled alarms. After reboot, alarms resume once Android delivers the boot event. Force-stop and some battery restrictions can prevent delivery. Short repeating intervals may be delayed in power-saving modes.",14,MUTED,false));
         secondary(d,"Notification settings",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         secondary(d,"App battery & system settings",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\nBuild 21",14,MUTED,false));
+        LinearLayout e=card(content);e.addView(text("FW Chance",18,TEXT,true));e.addView(text("Offline • No accounts • No ads\n"+appVersion(),14,MUTED,false));
     }
 }
 

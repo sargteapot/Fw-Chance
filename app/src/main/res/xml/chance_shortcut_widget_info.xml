@@ -1,0 +1,6 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp" android:minHeight="60dp" android:minResizeWidth="110dp" android:minResizeHeight="50dp"
+    android:targetCellWidth="2" android:targetCellHeight="1" android:resizeMode="horizontal|vertical"
+    android:previewImage="@drawable/chance_icon" android:initialLayout="@layout/chance_shortcut_widget" android:previewLayout="@layout/chance_shortcut_widget"
+    android:configure="nz.co.fordwalls.chance.WidgetConfigureActivity" android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" android:widgetFeatures="reconfigurable"/>

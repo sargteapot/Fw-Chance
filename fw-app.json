@@ -5,7 +5,7 @@
   "name": "FW Chance",
   "packageName": "nz.co.fordwalls.chance",
   "status": "experimental",
-  "description": "An offline randomness toolbox: persistent ringing random timers, optional task deadlines, consequence and task history, random numbers, dice, saved weighted wheels, linked collections, wheel alarms, item picker, coins, shuffling, teams, colour palettes and card draws. Android alarm permissions and device power restrictions affect delivery.",
+  "description": "An offline randomness toolbox with one-tap home-screen widgets, weighted wheels and sequences, hidden or visible option timers, dice presets, random reminders, item pickers, coins, shuffling, teams, palettes and card draws. Android alarm permissions and device power restrictions affect timer delivery.",
   "iconPath": "artwork/chance.png",
   "categories": [
     "fun",
