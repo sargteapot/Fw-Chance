@@ -37,8 +37,9 @@ public class ChanceWidget extends AppWidgetProvider {
         manager.updateAppWidget(id,views);
     }
     static void updateAll(Context c){AppWidgetManager manager=AppWidgetManager.getInstance(c);if(manager==null)return;for(int id:manager.getAppWidgetIds(new ComponentName(c,ChanceWidget.class)))update(c,id);}
+    static boolean canPin(Context c){AppWidgetManager manager=AppWidgetManager.getInstance(c);try{return manager!=null&&manager.isRequestPinAppWidgetSupported();}catch(IllegalStateException|SecurityException e){return false;}}
     static boolean requestPin(Activity activity,ShortcutTarget target,String label){
-        AppWidgetManager manager=AppWidgetManager.getInstance(activity);if(manager==null||!manager.isRequestPinAppWidgetSupported())return false;
+        AppWidgetManager manager=AppWidgetManager.getInstance(activity);if(!canPin(activity))return false;
         Intent callback=new Intent(activity,ChanceWidget.class).setAction(PIN).setData(Uri.parse("chance://widget-pin/"+java.util.UUID.randomUUID())).putExtra(TARGET,target.json().toString()).putExtra(LABEL,label);
         int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);
         PendingIntent success=PendingIntent.getBroadcast(activity,0,callback,flags);

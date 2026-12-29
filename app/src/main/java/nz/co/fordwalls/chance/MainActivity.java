@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
         if(!Arrays.asList("Home","Timers","History","Settings").contains(destination)){Button back=button("‹",false,()->onBackPressed());back.setContentDescription("Back");header.addView(back,new LinearLayout.LayoutParams(dp(42),dp(42)));spaceHorizontal(header);}
         TextView brand=text("FW",19,accent,true);header.addView(brand);TextView title=text(" CHANCE",19,TEXT,true);header.addView(title);
         View filler=new View(this);header.addView(filler,new LinearLayout.LayoutParams(0,1,1));TextView sub=text(destination,13,MUTED,true);sub.setMaxLines(1);sub.setMaxWidth(dp(105));sub.setEllipsize(android.text.TextUtils.TruncateAt.END);header.addView(sub);
-        if(currentShortcut()!=null&&!"Dice".equals(destination)){spaceHorizontal(header);Button widget=button("▦",false,()->addWidget(currentShortcut()));widget.setContentDescription("Add home-screen widget for "+destination);header.addView(widget,new LinearLayout.LayoutParams(dp(40),dp(42)));}
+        if(currentShortcut()!=null&&!"Dice".equals(destination)){spaceHorizontal(header);Button widget=button("▦",false,()->addWidget(currentShortcut()));widget.setContentDescription("Add to home screen for "+destination);header.addView(widget,new LinearLayout.LayoutParams(dp(40),dp(42)));}
         root.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);content=col();content.setPadding(dp(18),dp(10),dp(18),dp(16));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav=row();nav.setPadding(dp(8),dp(7),dp(8),dp(7));nav.setBackgroundColor(CARD);
@@ -241,11 +241,13 @@ public class MainActivity extends Activity {
         }
     }
     private void widgetsPage(){
-        heading(content,"Home-screen widgets","One tap opens the tool, wheel, dice preset or sequence you choose.");LinearLayout c=card(content);
-        if(!ChanceWidget.supported(this)){c.addView(text("Home-screen widgets are unavailable on this device.",15,MUTED,false));return;}
-        action(c,"Add a widget",()->addWidget(null));c.addView(text("You can also long-press your home screen → Widgets → FW Chance shortcut. Use the small menu on a widget to change its destination or name.",14,MUTED,false));
+        heading(content,"Widgets & shortcuts","One tap opens the tool, wheel, dice preset or sequence you choose.");LinearLayout c=card(content);
+        if(!ChanceWidget.supported(this)&&!HomeShortcut.canPin(this)){c.addView(text("Home-screen additions are unavailable on this device.",15,MUTED,false));return;}
+        action(c,"Add to home screen",()->addWidget(null));c.addView(text("You can also long-press your home screen → Widgets → FW Chance shortcut. If direct widget placement is unavailable, the add screen offers a shortcut icon. Use the small menu on a widget to change its destination or name.",14,MUTED,false));
         c.addView(text("Dice presets open ready to roll. Sequence widgets resume their matching active run or show that sequence's Start screen. Widgets keep existing wheel waits and stock rules.",14,MUTED,false));
-        for(int id:android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetIds(new ComponentName(this,ChanceWidget.class))){
+        android.appwidget.AppWidgetManager widgetManager=android.appwidget.AppWidgetManager.getInstance(this);
+        int[] widgetIds=widgetManager==null?new int[0]:widgetManager.getAppWidgetIds(new ComponentName(this,ChanceWidget.class));
+        for(int id:widgetIds){
             JSONObject cfg=ChanceWidget.config(this,id);String name="Choose destination";
             try{ShortcutTarget target=ShortcutTarget.parse(cfg.optJSONObject("target"));name=ShortcutTarget.widgetTitle(cfg.optString("label"),target,WheelStore.read(this),WheelSequence.read(this),ChanceWidget.timers(this));}catch(IllegalArgumentException ignored){}
             LinearLayout item=card(content);item.addView(text(name,18,TEXT,true));secondary(item,"Change widget",()->startActivity(ChanceWidget.setup(this,id)));
@@ -258,7 +260,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<stages.size();i++)c.addView(text(WheelSequence.stageName(stages.get(i),i),16,TEXT,true));
         JSONObject run=WheelSequence.manual(this);
         if(run!=null&&!run.optBoolean("done")&&selectedSequenceId.equals(run.optString("sequenceId")))action(c,"Resume sequence",()->show("Sequence run"));
-        action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Edit sequence",()->editSequence(cfg));secondary(c,"Add home-screen widget",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
+        action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Edit sequence",()->editSequence(cfg));secondary(c,"Add to home screen",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
     }
     private void home(){
         heading(content,"Tools","");
@@ -1179,7 +1181,7 @@ public class MainActivity extends Activity {
             List<JSONObject> stages=WheelSequence.rows(WheelSequence.arr(cfg,"stages"));List<String> names=new ArrayList<>();
             for(int i=0;i<stages.size();i++)names.add(WheelSequence.stageName(stages.get(i),i));
             c.addView(text(String.join(" → ",names),14,MUTED,false));
-            action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Add home-screen widget",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
+            action(c,"Start sequence",()->startSequence(cfg));secondary(c,"Add to home screen",()->addWidget(new ShortcutTarget("sequence",cfg.optString("id"),cfg.optString("name"))));
             LinearLayout actions=row();space(c,8);c.addView(actions);weight(actions,button("Edit",false,()->editSequence(cfg)));spaceHorizontal(actions);
             weight(actions,button("Delete",false,()->new AlertDialog.Builder(this).setTitle("Delete sequence?").setMessage("Future timer rounds using this sequence will stop. An already open round can finish.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,b)->{WheelSequence.delete(this,cfg.optString("id"));show("Wheel sequences");}).show()));
         }

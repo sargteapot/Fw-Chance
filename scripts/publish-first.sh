@@ -25,9 +25,9 @@ case "$event" in
 esac
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 gh run download "$run" -R "$repo" -n FW-Chance-signed-candidate -D "$tmp"
-test -s "$tmp/FW-Chance-25.apk"
+test -s "$tmp/FW-Chance-26.apk"
 commit="$(gh run view "$run" -R "$repo" --json headSha --jq .headSha)"
-gh release create v0.1.24-alpha "$tmp/FW-Chance-25.apk" -R "$repo" --target "$commit" --prerelease --title "FW Chance 0.1.24-alpha" --notes "Home-screen destination widgets for FW Chance tools, wheels, dice and sequences."
+gh release create v0.1.25-alpha "$tmp/FW-Chance-26.apk" -R "$repo" --target "$commit" --prerelease --title "FW Chance 0.1.25-alpha" --notes "Launcher-compatible home-screen widgets and shortcut icons."
 # The marker is enabled only after the public release exists. Hub independently verifies APK details.
 gh api "repos/$repo/contents/fw-app.json" > "$tmp/marker-response.json"
 python3 - "$tmp/marker-response.json" "$expected" > "$tmp/marker-update.json" <<'PY'
