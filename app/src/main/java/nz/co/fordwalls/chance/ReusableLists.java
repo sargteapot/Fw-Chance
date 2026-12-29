@@ -6,6 +6,7 @@ import java.util.*;
 final class ReusableLists {
     static final class Source {
         final String name,kind;final int mode;final List<Picker.Item> items;
+        String wheelEntries;
         Source(String name,String kind,int mode,List<Picker.Item> items){
             this.name=name;this.kind=kind;this.mode=mode;this.items=new ArrayList<>(items);
         }
@@ -13,7 +14,7 @@ final class ReusableLists {
         void validateSize(int max){if(items.isEmpty()||items.size()>max)throw new IllegalArgumentException("This tool accepts 1–"+max+" entries");}
         String plain(int max){validateSize(max);ArrayList<String> names=new ArrayList<>();for(Picker.Item item:items)names.add(item.label);return String.join("\n",names);}
         String wheel(){
-            validateSize(WheelModel.MAX);ArrayList<String> lines=new ArrayList<>();
+            validateSize(WheelModel.MAX);if(wheelEntries!=null)return wheelEntries;ArrayList<String> lines=new ArrayList<>();
             for(Picker.Item item:items){
                 if(item.label.contains("|"))throw new IllegalArgumentException("Wheel labels cannot contain |. Edit the source list first.");
                 double weight=mode==Picker.STOCK?item.stock:mode==Picker.WEIGHTED?item.weight:1;
@@ -32,8 +33,8 @@ final class ReusableLists {
     static Source plain(String name,String raw){ArrayList<Picker.Item> items=new ArrayList<>();for(String line:Chance.lines(raw))items.add(new Picker.Item(line));return new Source(name,"Teams / Shuffle list",Picker.EQUAL,items);}
     static Source wheel(String name,String raw){
         ArrayList<Picker.Item> items=new ArrayList<>();
-        for(String line:Chance.lines(raw)){String[] p=line.split("\\|",-1);if(p.length>2)throw new IllegalArgumentException("Invalid wheel entry");double w=p.length==2?Picker.weight(p[1]):1;items.add(new Picker.Item(p[0],w,1,1));}
-        return new Source(name,"Wheel list",Picker.WEIGHTED,items);
+        for(String line:Chance.lines(raw)){WheelModel.Entry e=new WheelModel.Entry(line);items.add(new Picker.Item(e.label,e.weight,1,1));}
+        Source source=new Source(name,"Wheel list",Picker.WEIGHTED,items);source.wheelEntries=raw;return source;
     }
     static Source collection(String name,List<WheelModel.Item> inventory){
         ArrayList<Picker.Item> items=new ArrayList<>();

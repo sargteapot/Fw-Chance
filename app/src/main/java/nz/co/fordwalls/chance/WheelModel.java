@@ -5,6 +5,26 @@ import java.util.*;
 /** A finite collection is split among owned, available and consumed units. */
 final class WheelModel {
     static final int MAX=100;
+    static final String RESPIN_LABEL="Add extra respins";
+    /** Explicit action metadata, so an ordinary label never silently becomes a command. */
+    static final class Entry {
+        final String label;final double weight;final boolean respin;final int respinMin,respinMax;
+        Entry(String raw){
+            String[] p=raw.split("\\|",-1);
+            if(p.length>3||p[0].trim().isEmpty())throw new IllegalArgumentException("Use label | weight, optionally followed by | respin:min:max");
+            label=p[0].trim();weight=p.length>=2?Picker.weight(p[1]):1;respin=p.length==3;
+            int min=0,max=0;
+            if(respin){
+                String[] action=p[2].trim().split(":",-1);
+                if(!"respin".equals(action[0])||(action.length!=1&&action.length!=3))throw new IllegalArgumentException("Use respin:min:max for extra spins");
+                try{min=action.length==1?1:Integer.parseInt(action[1]);max=action.length==1?1:Integer.parseInt(action[2]);}
+                catch(NumberFormatException e){throw new IllegalArgumentException("Enter whole respin counts");}
+                if(min<1||max<min||max>MAX)throw new IllegalArgumentException("Choose a respin count from 1 to 100; minimum cannot exceed maximum");
+            }
+            respinMin=min;respinMax=max;
+        }
+        String respinText(){return "Extra respins: "+respinMin+(respinMin==respinMax?"":"–"+respinMax);}
+    }
     static final class Item {
         final String name; final long total,owned,used;
         Item(String name,long total,long owned){this(name,total,owned,0);}
@@ -34,13 +54,15 @@ final class WheelModel {
         final List<String> names=new ArrayList<>();
         final List<Double> weights=new ArrayList<>();
         final List<Integer> indices=new ArrayList<>();
+        final List<Integer> respinMin=new ArrayList<>(),respinMax=new ArrayList<>();
         final List<String> displayNames=new ArrayList<>();
         final List<Double> displayWeights=new ArrayList<>();
         final List<Boolean> selectable=new ArrayList<>();
         final List<Integer> displayIndices=new ArrayList<>();
-        void add(String name,double weight,double displayWeight,int index){
+        void add(String name,double weight,double displayWeight,int index){add(name,weight,displayWeight,index,0,0);}
+        void add(String name,double weight,double displayWeight,int index,int extraMin,int extraMax){
             displayNames.add(name);displayWeights.add(displayWeight>0?displayWeight:1);selectable.add(weight>0);displayIndices.add(index);
-            if(weight>0){names.add(name);weights.add(weight);indices.add(index);}
+            if(weight>0){names.add(name);weights.add(weight);indices.add(index);respinMin.add(extraMin);respinMax.add(extraMax);}
         }
         int inactive(){return displayNames.size()-names.size();}
         /** The random draw excludes grey slices; pointer uses the actual rendered geometry. */
@@ -65,10 +87,9 @@ final class WheelModel {
     static Options regular(String raw,Set<Integer> removed){
         List<String> lines=Chance.lines(raw);if(lines.size()>MAX)throw new IllegalArgumentException("Maximum 100 wheel options");
         Options o=new Options();
-        for(int i=0;i<lines.size();i++){String[] p=lines.get(i).split("\\|",-1);
-            if(p.length>2||p[0].trim().isEmpty())throw new IllegalArgumentException("Enter a label and optional weight");
-            double base=p.length==2?Picker.weight(p[1]):1;
-            o.add(p[0].trim(),removed.contains(i)?0:base,base>0?base:1,i);}
+        for(int i=0;i<lines.size();i++){
+            Entry e=new Entry(lines.get(i));
+            o.add(e.label,removed.contains(i)?0:e.weight,e.weight>0?e.weight:1,i,e.respinMin,e.respinMax);}
         return o;
     }
     static Options collection(List<Item> items,boolean add){return collection(items,add,true);}

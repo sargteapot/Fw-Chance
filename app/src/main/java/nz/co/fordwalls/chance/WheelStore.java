@@ -134,9 +134,17 @@ final class WheelStore {
     }
     static void delete(Context c,String id){JSONArray a=read(c),b=new JSONArray();for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&!r.optString("id").equals(id))b.put(r);}save(c,b);}
     static final class Spin {
-        final String result,label;final WheelModel.Options options;final int winner;
+        final String result,label;final WheelModel.Options options;final int winner,respins;final boolean respin;
         Spin(String result,WheelModel.Options options,int winner){this(result,options,winner,options.names.get(winner));}
-        Spin(String result,WheelModel.Options options,int winner,String label){this.result=result;this.options=options;this.winner=winner;this.label=label;}
+        Spin(String result,WheelModel.Options options,int winner,String label){this(result,options,winner,label,Chance.RNG);}
+        Spin(String result,WheelModel.Options options,int winner,String label,Random rng){
+            this.options=options;this.winner=winner;this.label=label;
+            int min=options.respinMin.get(winner),max=options.respinMax.get(winner);
+            respins=min==max?min:(int)Chance.integer(min,max,rng);respin=respins>0;
+            this.result=result+(respin?"\nExtra respins: "+respins:"");
+        }
+        int remaining(int before){return (int)Math.min(Integer.MAX_VALUE,(long)before-1+respins);}
+        String displayResult(){return label+(respin?"\nExtra respins: "+respins:"");}
     }
     /** Mutates only the in-memory records; caller persists the wheel and timer together. */
     static Spin spin(Choice w,Random rng){
@@ -145,6 +153,6 @@ final class WheelStore {
             items.set(i,item);TimerStore.put(w.record,"items",itemsJson(items));
             result=(w.add?"Added: ":"Removed: ")+name+"\n"+(!w.add?(w.returnToStock()?"Returned to Add stock\n":"Used up (not returned)\n"):"")+WheelModel.stockText(item);
         }else if(w.removeWinner()){Set<Integer> removed=w.removed();removed.add(o.indices.get(winner));TimerStore.put(w.record,"removed",WheelModel.encodeRemoved(removed));}
-        return new Spin(result,o,winner,label);
+        return new Spin(result,o,winner,label,rng);
     }
 }

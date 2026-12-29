@@ -582,7 +582,7 @@ final class TimerStore {
             if(run.optBoolean("done"))beginResult(t,WheelSequence.summary(run),!keepRing,records);
             else {syncSequence(t,run);put(t,"muted",!keepRing);}
         }else{
-        int left=t.optInt("spinsLeft")-1;
+        int left=spin.remaining(t.optInt("spinsLeft"));
         WheelRoundSummary.record(t,spin);String results=t.optString("spinResults");results+=(results.isEmpty()?"":"\n")+spin.result;put(t,"spinResults",results);
         if(left>0&&w.options().ready()&&(!t.optBoolean("quota")||t.optLong("quotaUsed")<t.optLong("quotaMax"))){
             put(t,"spinsLeft",left);put(t,"muted",!keepRing);put(t,"result","Spin "+w.name+" • "+left+" remaining");

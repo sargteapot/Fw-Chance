@@ -148,7 +148,7 @@ final class WheelSequence {
     static WheelStore.Spin spin(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng){
         if(!canSpin(run,wheels,quota))throw new IllegalArgumentException("This wheel is no longer eligible. Continue to the next wheel.");
         WheelStore.Choice w=WheelStore.choice(wheels,run.optString("pendingWheel"));WheelStore.Spin spin=WheelStore.spin(w,rng);
-        WheelRoundSummary.record(run,spin);TimerStore.put(run,"total",run.optInt("total")+1);int left=run.optInt("spinsLeft")-1;TimerStore.put(run,"spinsLeft",left);
+        WheelRoundSummary.record(run,spin);TimerStore.put(run,"total",run.optInt("total")+1);int left=spin.remaining(run.optInt("spinsLeft"));TimerStore.put(run,"spinsLeft",left);
         long remaining=quota==Long.MAX_VALUE?quota:quota-1;
         if(left==0||!canSpin(run,wheels,remaining)){finishCurrent(run,left==0?"":"Stock or quota limit");advance(run,wheels,remaining,partial,rng);}
         return spin;

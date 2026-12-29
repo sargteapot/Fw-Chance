@@ -493,9 +493,18 @@ public class MainActivity extends Activity {
         EditText entry=str(body,weighted?"Label":"Text",split[0].trim());entry.setSelection(entry.length());entry.setHint(template||weighted?"e.g. Do (5-10) push-ups":"Enter an item");
         CheckBox customWeight=weighted&&adding?check(body,"Enter a weight for each option",false):null;
         LinearLayout weightPanel=col();if(weighted)body.addView(weightPanel);
-        EditText weightField=weighted?field(weightPanel,"Weight (1 = normal; 0 = disabled)",split.length==2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
+        EditText weightField=weighted?field(weightPanel,"Weight (1 = normal; 0 = disabled)",split.length>=2?split[1].trim():"1",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL,false):null;
         if(weightField!=null)weightField.setSelectAllOnFocus(true);
         if(customWeight!=null)weightPanel.setVisibility(View.GONE);
+        WheelModel.Entry originalOption=weighted&&!original.isEmpty()?new WheelModel.Entry(original):null;
+        CheckBox respinOption=weighted?check(body,WheelModel.RESPIN_LABEL,originalOption!=null&&originalOption.respin):null;
+        LinearLayout respinPanel=col();if(weighted)body.addView(respinPanel);
+        CountRangeEditor respinCount=weighted?new CountRangeEditor(respinPanel,"Extra respins",originalOption!=null&&originalOption.respin?originalOption.respinMin:1,originalOption!=null&&originalOption.respin?originalOption.respinMax:1):null;
+        if(weighted){
+            respinPanel.setVisibility(respinOption.isChecked()?View.VISIBLE:View.GONE);
+            respinOption.setOnCheckedChangeListener((b,checked)->respinPanel.setVisibility(checked?View.VISIBLE:View.GONE));
+            respinPanel.addView(text("Drawn when this option wins. All extra spins stay on this wheel before moving on. Quotas and exhausted wheels still apply.",13,MUTED,false));
+        }
         TextView addedStatus=adding?text("Press Enter or Add to keep adding. Tap Done when finished.",13,MUTED,false):null;
         if(adding)body.addView(addedStatus);
         TextView preview=template||weighted?text("Use (5-10) or (-5-4) for a random whole number.",13,MUTED,false):null;
@@ -533,13 +542,15 @@ public class MainActivity extends Activity {
                 WheelModel.validateLabel(value);
                 if(value.contains("|"))throw new IllegalArgumentException("Use a label without |");
                 double w=Picker.weight(val(weightField));
-                if(w!=1)value+=" | "+Double.toString(w);
+                boolean respin=respinOption.isChecked();
+                if(w!=1||respin)value+=" | "+Double.toString(w);
+                if(respin){long[] counts=respinCount.values(1,WheelModel.MAX);value+=" | respin:"+counts[0]+":"+counts[1];}
             }
             accepted.accept(value);
             if(!adding){dlg.dismiss();return;}
             if(!canAddMore.getAsBoolean()){dlg.dismiss();error("List is full");return;}
             added[0]++;
-            entry.setText("");entry.setError(null);
+            entry.setText("");entry.setError(null);if(respinOption!=null){respinOption.setChecked(false);((RadioButton)respinCount.mode.getChildAt(0)).setChecked(true);respinCount.min.setText("1");respinCount.max.setText("1");}
             if(weightField!=null){weightField.setText("1");weightField.setError(null);}
             if(preview!=null)preview.setText("Use (5-10) or (-5-4) for a random whole number.");
             addedStatus.setText(added[0]+" added • Enter another, or tap Done");
@@ -592,7 +603,7 @@ public class MainActivity extends Activity {
                     .setItems(new String[]{"Edit","Remove"},(d,w)->{if(w==0)edit(index);else remove(index);}).show()).setNegativeButton("Close",null).show();
         }
         void bulk(){
-            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,weighted?"One option per line — label | weight":"One entry per line",raw());
+            LinearLayout body=col();body.setPadding(dp(20),dp(8),dp(20),dp(10));EditText e=multiline(body,weighted?"One option per line — label | weight (optional | respin:min:max)":"One entry per line",raw());
             AlertDialog dlg=new AlertDialog.Builder(MainActivity.this).setTitle("Edit list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();dlg.show();styleEditorDialog(dlg);
             dlg.getButton(-1).setOnClickListener(v->{try{
                 ArrayList<String> list=new ArrayList<>();for(String s:val(e).split("\\r?\\n"))if(!s.trim().isEmpty())list.add(s.trim());
@@ -608,18 +619,14 @@ public class MainActivity extends Activity {
             for(int i=0;i<Math.min(entries.size(),4);i++){
                 final int idx=i;LinearLayout r=row();r.setPadding(dp(10),dp(5),dp(5),dp(5));r.setBackground(bg(FIELD,12));
                 LinearLayout labelBlock=col();String raw=entries.get(i);TextView label=text(weighted?raw.split("\\|",-1)[0].trim():raw,15,grey.test(i)?MUTED:TEXT,false);label.setMaxLines(3);labelBlock.addView(label);
-                if(weighted)try{double w=parseWeight(raw);labelBlock.addView(text(grey.test(i)?"Removed • Weight "+Picker.weightText(w):"Weight "+Picker.weightText(w)+" • "+Picker.percentage(total>0?w/total:0),12,MUTED,false));}catch(IllegalArgumentException ex){labelBlock.addView(text("Invalid weight",12,MUTED,false));}
+                if(weighted)try{double w=parseWeight(raw);labelBlock.addView(text(grey.test(i)?"Removed • Weight "+Picker.weightText(w):"Weight "+Picker.weightText(w)+" • "+Picker.percentage(total>0?w/total:0),12,MUTED,false));if(new WheelModel.Entry(raw).respin)labelBlock.addView(text(new WheelModel.Entry(raw).respinText(),12,accent,true));}catch(IllegalArgumentException ex){labelBlock.addView(text("Invalid weight",12,MUTED,false));}
                 weight(r,labelBlock);Button edit=button("Edit",false,()->edit(idx));edit.setEnabled(enabled);r.addView(edit,new LinearLayout.LayoutParams(dp(65),dp(48)));spaceHorizontal(r);Button del=button("×",false,()->remove(idx));del.setContentDescription("Remove "+singular+" "+(i+1));del.setEnabled(enabled);r.addView(del,new LinearLayout.LayoutParams(dp(48),dp(48)));rows.addView(r);space(rows,6);
             }
             if(entries.size()>4){Button more=button("Manage all ("+entries.size()+")",false,this::manage);more.setEnabled(enabled);rows.addView(more);}
             LinearLayout actions=row();rows.addView(actions);Button add=button("+ Add "+singular,false,()->edit(-1));add.setEnabled(enabled&&entries.size()<limit);weight(actions,add);spaceHorizontal(actions);Button editAll=button("Edit list",false,this::bulk);editAll.setEnabled(enabled);weight(actions,editAll);
         }
     }
-    private double parseWeight(String item){
-        String[] p=item.split("\\|",-1);
-        if(p.length>2||p[0].trim().isEmpty())throw new IllegalArgumentException("Enter a label and optional weight");
-        return p.length==2?Picker.weight(p[1]):1;
-    }
+    private double parseWeight(String item){return new WheelModel.Entry(item).weight;}
     private final class CountRangeEditor {
         final RadioGroup mode;final EditText min,max;final LinearLayout maxPanel;
         CountRangeEditor(LinearLayout parent,String label,long lo,long hi){
@@ -1025,9 +1032,10 @@ public class MainActivity extends Activity {
         spin.setOnClickListener(v->{try{
             WheelModel.Options options=WheelModel.regular(entries.raw(),removed);int winner=options.winner(Chance.RNG);String value=WheelModel.resolveLabel(options.names.get(winner),Chance.RNG);
             // Save the removed option and result before animation; closing cannot reroll it.
-            if(remove.isChecked())removed.add(options.indices.get(winner));persist.run();TimerStore.history(this,"Wheel",value);
+            WheelStore.Spin draw=new WheelStore.Spin(value,options,winner,value);
+            if(remove.isChecked())removed.add(options.indices.get(winner));persist.run();TimerStore.history(this,"Wheel",draw.result);
             busy[0]=true;spin.setEnabled(false);reset.setEnabled(false);remove.setEnabled(false);save.setEnabled(false);load.setEnabled(false);entries.setEnabled(false);
-            animateSpin(wheel,new WheelStore.Spin(value,options,winner,value),()->{outcome.setText(value);if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);load.setEnabled(true);entries.setEnabled(true);refresh.run();});
+            animateSpin(wheel,draw,()->{outcome.setText(draw.displayResult());if(prefs().getBoolean("haptics",true))outcome.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);busy[0]=false;remove.setEnabled(true);save.setEnabled(true);load.setEnabled(true);entries.setEnabled(true);refresh.run();});
         }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());}});
     }
     private void nameDraftWheel(String raw,boolean removeWinner,Set<Integer> removed){
@@ -1098,8 +1106,8 @@ public class MainActivity extends Activity {
             JSONArray a=WheelStore.read(this);String wheelName=fresh.optString("wheelName");WheelStore.Spin draw=WheelSequence.spin(fresh,a,Long.MAX_VALUE,true,Chance.RNG);
             saveManualSequence(fresh,a);TimerStore.history(this,run.optString("name")+" — "+wheelName,draw.result);
             spin.setEnabled(false);skip.setEnabled(false);finish.setEnabled(false);
-            animateSpin(wheel,draw,()->{outcome.setText(draw.label);boolean changed=fresh.optInt("stageIndex")!=run.optInt("stageIndex")||fresh.optInt("queueIndex")!=run.optInt("queueIndex");
-                next.setText(fresh.optBoolean("done")?"View results":changed?"Next wheel: "+fresh.optString("wheelName"):"Next spin ("+fresh.optInt("spinsLeft")+" left)");
+            animateSpin(wheel,draw,()->{outcome.setText(draw.displayResult());boolean changed=fresh.optInt("stageIndex")!=run.optInt("stageIndex")||fresh.optInt("queueIndex")!=run.optInt("queueIndex");
+                next.setText(fresh.optBoolean("done")?"View results":changed?"Next wheel: "+fresh.optString("wheelName"):draw.respin?"Respin this wheel":"Next spin ("+fresh.optInt("spinsLeft")+" left)");
                 next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);skip.setVisibility(View.GONE);finish.setVisibility(View.GONE);});
         }catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());show("Sequence run");}});
     }
@@ -1365,13 +1373,13 @@ public class MainActivity extends Activity {
         if(skipSequence!=null){space(c,8);c.addView(skipSequence);}
         if(!spin.isEnabled())c.addView(text(sequence==null?"No eligible options remain. Finish this round to continue.":"This wheel is no longer eligible. Skip it to continue.",14,MUTED,false));
         spin.setOnClickListener(v->{try{WheelStore.Spin draw=TimerStore.spinWheel(this,id,event);spin.setEnabled(false);finish.setEnabled(false);if(skipSequence!=null)skipSequence.setEnabled(false);wheelAnimating=true;animateSpin(wheel,draw,()->{
-            wheelAnimating=false;outcome.setText(draw.label);WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
+            wheelAnimating=false;outcome.setText(draw.displayResult());WheelStore.Choice updated=WheelStore.choice(WheelStore.read(this),timer.optString("pendingWheel"));if(updated!=null){wheel.setSegments(updated.options());if(updated.linked){wheel.rotation=0;inventory.setText(WheelModel.stockSummary(WheelStore.items(updated.record))+"\n"+collectionMode(updated.record));}wheel.invalidate();}
             JSONObject now=TimerStore.find(TimerStore.timers(this),id);boolean more=now!=null&&"wheel".equals(now.optString("state"))&&event.equals(now.optString("event"));
             boolean task=now!=null&&"task".equals(now.optString("state"));
             JSONObject nextRun=more?now.optJSONObject("sequenceRun"):null;
             boolean changedWheel=sequence!=null&&nextRun!=null&&(sequence.optInt("stageIndex")!=nextRun.optInt("stageIndex")||sequence.optInt("queueIndex")!=nextRun.optInt("queueIndex"));
             if(sequence!=null&&!more&&now!=null)outcome.setText(now.optString("result",draw.label));
-            next.setText(more?(changedWheel?"Next wheel: "+now.optString("wheelName"):"Next spin ("+now.optInt("spinsLeft")+" left)"):task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);if(skipSequence!=null)skipSequence.setVisibility(View.GONE);
+            next.setText(more?(changedWheel?"Next wheel: "+now.optString("wheelName"):draw.respin?"Respin this wheel":"Next spin ("+now.optInt("spinsLeft")+" left)"):task?"Open task":"Back to timers");next.setOnClickListener(b->{if(more)show("Alarm wheel");else if(task)openTask(id,now.optString("event"));else show("Timers");});next.setVisibility(View.VISIBLE);spin.setVisibility(View.GONE);finish.setVisibility(View.GONE);if(skipSequence!=null)skipSequence.setVisibility(View.GONE);
         });}catch(IllegalArgumentException|IllegalStateException e){error(e.getMessage());show("Alarm wheel");}});
         action(c,"Silence alarm",()->TimerStore.command(this,id,event,"silence"));
     }
