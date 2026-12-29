@@ -143,18 +143,27 @@ final class WheelSequence {
     }
     static boolean canSpin(JSONObject run,JSONArray wheels,long quota){
         JSONObject c=run.optJSONObject("current");WheelStore.Choice w=WheelStore.choice(wheels,run.optString("pendingWheel"));
-        return !run.optBoolean("done")&&quota>0&&run.optInt("spinsLeft")>0&&c!=null&&rulesMatch(c,run,wheels)&&w!=null&&w.options().ready();
+        return !WheelWait.has(run)&&!run.optBoolean("done")&&quota>0&&run.optInt("spinsLeft")>0&&c!=null&&rulesMatch(c,run,wheels)&&w!=null&&w.options().ready();
     }
-    static WheelStore.Spin spin(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng){
+    static WheelStore.Spin spin(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng){return spin(run,wheels,quota,partial,rng,System.currentTimeMillis());}
+    static WheelStore.Spin spin(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng,long now){
         if(!canSpin(run,wheels,quota))throw new IllegalArgumentException("This wheel is no longer eligible. Continue to the next wheel.");
         WheelStore.Choice w=WheelStore.choice(wheels,run.optString("pendingWheel"));WheelStore.Spin spin=WheelStore.spin(w,rng);
         WheelRoundSummary.record(run,spin);TimerStore.put(run,"total",run.optInt("total")+1);int left=spin.remaining(run.optInt("spinsLeft"));TimerStore.put(run,"spinsLeft",left);
         long remaining=quota==Long.MAX_VALUE?quota:quota-1;
+        WheelWait.arm(run,spin,now);if(WheelWait.has(run))return spin;
         if(left==0||!canSpin(run,wheels,remaining)){finishCurrent(run,left==0?"":"Stock or quota limit");advance(run,wheels,remaining,partial,rng);}
         return spin;
     }
-    static void skip(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng){finishCurrent(run,"Skipped");advance(run,wheels,quota,partial,rng);}
-    static void finish(JSONObject run){finishCurrent(run,"Finished early");TimerStore.put(run,"done",true);clearCurrent(run);}
+    static boolean resumeWait(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng,long now){
+        if(!WheelWait.has(run)||WheelWait.active(run,now))return false;
+        WheelWait.clear(run);int left=run.optInt("spinsLeft");
+        if(left==0||!canSpin(run,wheels,quota)){finishCurrent(run,left==0?"":"Stock or quota limit");advance(run,wheels,quota,partial,rng);}
+        return true;
+    }
+    static void requireReady(JSONObject run){if(WheelWait.has(run))throw new IllegalArgumentException("Wait for the wheel timer to finish");}
+    static void skip(JSONObject run,JSONArray wheels,long quota,boolean partial,Random rng){requireReady(run);finishCurrent(run,"Skipped");advance(run,wheels,quota,partial,rng);}
+    static void finish(JSONObject run){requireReady(run);finishCurrent(run,"Finished early");TimerStore.put(run,"done",true);clearCurrent(run);}
     static String summary(JSONObject run){
         StringBuilder b=new StringBuilder(run.optString("name"));
         for(JSONObject entry:rows(arr(run,"results"))){
@@ -169,6 +178,6 @@ final class WheelSequence {
     static JSONObject manual(Context c){try{return new JSONObject(TimerStore.prefs(c).getString(SESSION,""));}catch(JSONException e){return null;}}
     static void saveManual(Context c,JSONObject run,JSONArray records){
         if(!TimerStore.prefs(c).edit().putString(SESSION,run.toString()).putString(WheelStore.KEY,records.toString()).commit())throw new IllegalStateException("Could not save sequence");
-        TimerStore.reconcileWheelStops(c,records);
+        TimerStore.reconcileWheelStops(c,records);WheelWait.schedule(c);
     }
 }

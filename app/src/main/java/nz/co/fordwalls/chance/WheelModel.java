@@ -8,22 +8,30 @@ final class WheelModel {
     static final String RESPIN_LABEL="Add extra respins";
     /** Explicit action metadata, so an ordinary label never silently becomes a command. */
     static final class Entry {
-        final String label;final double weight;final boolean respin;final int respinMin,respinMax;
+        final String label;final double weight;final boolean respin,waitHidden;final int respinMin,respinMax;final long waitMinMs,waitMaxMs;
         Entry(String raw){
             String[] p=raw.split("\\|",-1);
-            if(p.length>3||p[0].trim().isEmpty())throw new IllegalArgumentException("Use label | weight, optionally followed by | respin:min:max");
-            label=p[0].trim();weight=p.length>=2?Picker.weight(p[1]):1;respin=p.length==3;
-            int min=0,max=0;
-            if(respin){
-                String[] action=p[2].trim().split(":",-1);
-                if(!"respin".equals(action[0])||(action.length!=1&&action.length!=3))throw new IllegalArgumentException("Use respin:min:max for extra spins");
-                try{min=action.length==1?1:Integer.parseInt(action[1]);max=action.length==1?1:Integer.parseInt(action[2]);}
-                catch(NumberFormatException e){throw new IllegalArgumentException("Enter whole respin counts");}
-                if(min<1||max<min||max>MAX)throw new IllegalArgumentException("Choose a respin count from 1 to 100; minimum cannot exceed maximum");
+            if(p.length>3||p[0].trim().isEmpty())throw new IllegalArgumentException("Enter a label, weight and optional actions");
+            label=p[0].trim();weight=p.length>=2?Picker.weight(p[1]):1;
+            int min=0,max=0;long waitMin=0,waitMax=0;boolean hidden=false,seenRespin=false,seenWait=false;
+            if(p.length==3)for(String token:p[2].trim().split(";",-1)){
+                String[] action=token.trim().split(":",-1);
+                try{
+                    if("respin".equals(action[0])&&!seenRespin&&(action.length==1||action.length==3)){
+                        seenRespin=true;min=action.length==1?1:Integer.parseInt(action[1]);max=action.length==1?1:Integer.parseInt(action[2]);
+                        if(min<1||max<min||max>MAX)throw new IllegalArgumentException("Choose a respin count from 1 to 100; minimum cannot exceed maximum");
+                    }else if("wait".equals(action[0])&&!seenWait&&action.length==4){
+                        seenWait=true;waitMin=Long.parseLong(action[1]);waitMax=Long.parseLong(action[2]);
+                        if(waitMin<1000||waitMax<waitMin||waitMax>2592000000L||waitMin%1000!=0||waitMax%1000!=0)throw new IllegalArgumentException("Choose a whole-second timer between one second and thirty days");
+                        if(!"hidden".equals(action[3])&&!"visible".equals(action[3]))throw new IllegalArgumentException("Choose hidden or visible for the timer");
+                        hidden="hidden".equals(action[3]);
+                    }else throw new IllegalArgumentException("Invalid or duplicate wheel action");
+                }catch(NumberFormatException e){throw new IllegalArgumentException("Enter whole action counts and durations");}
             }
-            respinMin=min;respinMax=max;
+            respin=seenRespin;respinMin=min;respinMax=max;waitMinMs=waitMin;waitMaxMs=waitMax;waitHidden=hidden;
         }
         String respinText(){return "Extra respins: "+respinMin+(respinMin==respinMax?"":"–"+respinMax);}
+        String timerText(){return "Timer: "+WheelWait.duration(waitMinMs)+(waitMinMs==waitMaxMs?"":"–"+WheelWait.duration(waitMaxMs))+(waitHidden?" • Countdown hidden":"");}
     }
     static final class Item {
         final String name; final long total,owned,used;
@@ -55,14 +63,16 @@ final class WheelModel {
         final List<Double> weights=new ArrayList<>();
         final List<Integer> indices=new ArrayList<>();
         final List<Integer> respinMin=new ArrayList<>(),respinMax=new ArrayList<>();
+        final List<Long> waitMin=new ArrayList<>(),waitMax=new ArrayList<>();
+        final List<Boolean> waitHidden=new ArrayList<>();
         final List<String> displayNames=new ArrayList<>();
         final List<Double> displayWeights=new ArrayList<>();
         final List<Boolean> selectable=new ArrayList<>();
         final List<Integer> displayIndices=new ArrayList<>();
-        void add(String name,double weight,double displayWeight,int index){add(name,weight,displayWeight,index,0,0);}
-        void add(String name,double weight,double displayWeight,int index,int extraMin,int extraMax){
+        void add(String name,double weight,double displayWeight,int index){add(name,weight,displayWeight,index,0,0,0,0,false);}
+        void add(String name,double weight,double displayWeight,int index,int extraMin,int extraMax,long delayMin,long delayMax,boolean hidden){
             displayNames.add(name);displayWeights.add(displayWeight>0?displayWeight:1);selectable.add(weight>0);displayIndices.add(index);
-            if(weight>0){names.add(name);weights.add(weight);indices.add(index);respinMin.add(extraMin);respinMax.add(extraMax);}
+            if(weight>0){names.add(name);weights.add(weight);indices.add(index);respinMin.add(extraMin);respinMax.add(extraMax);waitMin.add(delayMin);waitMax.add(delayMax);waitHidden.add(hidden);}
         }
         int inactive(){return displayNames.size()-names.size();}
         /** The random draw excludes grey slices; pointer uses the actual rendered geometry. */
@@ -89,7 +99,7 @@ final class WheelModel {
         Options o=new Options();
         for(int i=0;i<lines.size();i++){
             Entry e=new Entry(lines.get(i));
-            o.add(e.label,removed.contains(i)?0:e.weight,e.weight>0?e.weight:1,i,e.respinMin,e.respinMax);}
+            o.add(e.label,removed.contains(i)?0:e.weight,e.weight>0?e.weight:1,i,e.respinMin,e.respinMax,e.waitMinMs,e.waitMaxMs,e.waitHidden);}
         return o;
     }
     static Options collection(List<Item> items,boolean add){return collection(items,add,true);}

@@ -132,23 +132,27 @@ final class WheelStore {
         if(collection){TimerStore.put(r,"items",itemsJson(items));if(returnToStock!=null)TimerStore.put(r,"returnToStock",returnToStock);}else{TimerStore.put(r,"entries",entries);TimerStore.put(r,"removeWinner",removeWinner);TimerStore.put(r,"removed",WheelModel.encodeRemoved(removed));}
         save(c,records);
     }
-    static void delete(Context c,String id){JSONArray a=read(c),b=new JSONArray();for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&!r.optString("id").equals(id))b.put(r);}save(c,b);}
+    static void delete(Context c,String id){JSONArray a=read(c),b=new JSONArray();for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&!r.optString("id").equals(id))b.put(r);}save(c,b);WheelWait.removeSingle(c,id);}
     static final class Spin {
-        final String result,label;final WheelModel.Options options;final int winner,respins;final boolean respin;
+        final String result,label;final WheelModel.Options options;final int winner,respins;final boolean respin,waitHidden;final long waitMs;
         Spin(String result,WheelModel.Options options,int winner){this(result,options,winner,options.names.get(winner));}
         Spin(String result,WheelModel.Options options,int winner,String label){this(result,options,winner,label,Chance.RNG);}
         Spin(String result,WheelModel.Options options,int winner,String label,Random rng){
             this.options=options;this.winner=winner;this.label=label;
             int min=options.respinMin.get(winner),max=options.respinMax.get(winner);
             respins=min==max?min:(int)Chance.integer(min,max,rng);respin=respins>0;
-            this.result=result+(respin?"\nExtra respins: "+respins:"");
+            long lo=options.waitMin.get(winner),hi=options.waitMax.get(winner);
+            waitMs=lo==hi?lo:Chance.integer(lo/1000,hi/1000,rng)*1000;waitHidden=options.waitHidden.get(winner);
+            this.result=result+extraText()+timerText();
         }
         int remaining(int before){return (int)Math.min(Integer.MAX_VALUE,(long)before-1+respins);}
-        String displayResult(){return label+(respin?"\nExtra respins: "+respins:"");}
+        private String extraText(){return respin?"\nExtra respins: "+respins:"";}
+        private String timerText(){return waitMs>0?waitHidden?"\nTimer running • Countdown hidden":"\nTimer: "+WheelWait.duration(waitMs):"";}
+        String displayResult(){return label+extraText()+timerText();}
     }
     /** Mutates only the in-memory records; caller persists the wheel and timer together. */
     static Spin spin(Choice w,Random rng){
-        WheelModel.Options o=w.options();int winner=o.winner(rng);String name=o.names.get(winner),label=w.linked?name:WheelModel.resolveLabel(name,rng),result=label;
+        WheelModel.Options o=w.options();int winner=o.winner(rng);String name=o.names.get(winner),label=w.linked||o.waitHidden.get(winner)?name:WheelModel.resolveLabel(name,rng),result=label;
         if(w.linked){ArrayList<WheelModel.Item> items=items(w.record);int i=o.indices.get(winner);WheelModel.Item item=items.get(i).move(w.add,w.returnToStock());
             items.set(i,item);TimerStore.put(w.record,"items",itemsJson(items));
             result=(w.add?"Added: ":"Removed: ")+name+"\n"+(!w.add?(w.returnToStock()?"Returned to Add stock\n":"Used up (not returned)\n"):"")+WheelModel.stockText(item);
