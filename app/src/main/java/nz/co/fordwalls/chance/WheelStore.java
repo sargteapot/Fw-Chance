@@ -138,12 +138,13 @@ final class WheelStore {
         Spin(String result,WheelModel.Options options,int winner){this(result,options,winner,options.names.get(winner));}
         Spin(String result,WheelModel.Options options,int winner,String label){this(result,options,winner,label,Chance.RNG);}
         Spin(String result,WheelModel.Options options,int winner,String label,Random rng){
-            this.options=options;this.winner=winner;this.label=label;
+            this.options=options;this.winner=winner;
             int min=options.respinMin.get(winner),max=options.respinMax.get(winner);
             respins=min==max?min:(int)Chance.integer(min,max,rng);respin=respins>0;
             long lo=options.waitMin.get(winner),hi=options.waitMax.get(winner);
-            waitMs=lo==hi?lo:Chance.integer(lo/1000,hi/1000,rng)*1000;waitHidden=options.waitHidden.get(winner);
-            this.result=result+extraText()+timerText();
+            waitMs=WheelTimerLabel.draw(lo,hi,label,rng);waitHidden=options.waitHidden.get(winner);
+            this.label=WheelTimerLabel.render(label,waitMs,waitHidden);
+            this.result=WheelTimerLabel.render(result,waitMs,waitHidden)+extraText()+timerText();
         }
         int remaining(int before){return (int)Math.min(Integer.MAX_VALUE,(long)before-1+respins);}
         private String extraText(){return respin?"\nExtra respins: "+respins:"";}

@@ -622,7 +622,7 @@ final class TimerStore {
     static boolean resumeWheelWait(Context c,ArrayList<JSONObject> list,JSONObject t,long now){
         if(!"wheel".equals(t.optString("state"))||!WheelWait.has(WheelWait.state(t))||WheelWait.active(WheelWait.state(t),now))return false;
         if(!completeWheelWait(t,WheelStore.read(c),now,Chance.RNG))return false;
-        cancel(c,t);save(c,list);schedule(c,t);ringAlert(c,t);return true;
+        cancel(c,t);save(c,list);schedule(c,t);ringAlert(c,t);if(needsAttention(t)&&!inHours(t,now))restoreNotice(c,t.optString("id"),t.optString("event"));return true;
     }
     static void command(Context c,String id,String event,String command){
         ArrayList<JSONObject> list=timers(c);JSONObject t=find(list,id);

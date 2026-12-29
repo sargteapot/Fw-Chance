@@ -513,7 +513,8 @@ public class MainActivity extends Activity {
         DurationEditor optionTime=weighted?new DurationEditor(timerPanel,originalOption!=null&&originalOption.waitMinMs>0?originalOption.waitMinMs:300000,originalOption!=null&&originalOption.waitMinMs>0?originalOption.waitMaxMs:600000):null;
         CheckBox hideOptionTime=weighted?check(timerPanel,"Hide countdown",originalOption!=null&&originalOption.waitHidden):null;
         if(weighted){
-            timerPanel.addView(text("Set the timer here. When this option wins, wait until it finishes before the next spin or wheel. Hidden timers do not show the drawn time.",13,MUTED,false));
+            secondary(timerPanel,"+ Insert timer value (X)",()->{int start=Math.max(0,entry.getSelectionStart()),end=Math.max(start,entry.getSelectionEnd());entry.getText().replace(start,end,"(X)");entry.requestFocus();});
+            timerPanel.addView(text("Use Wait (X) min to show the actual timer draw in minutes. Whole-minute bounds draw whole minutes with this label. Set the timer here. When this option wins, wait until it finishes before the next spin or wheel. Hidden timers do not show the drawn time.",13,MUTED,false));
             timerPanel.setVisibility(timerOption.isChecked()?View.VISIBLE:View.GONE);timerOption.setOnCheckedChangeListener((b,checked)->timerPanel.setVisibility(checked?View.VISIBLE:View.GONE));
         }
         CheckBox respinOption=weighted?check(body,WheelModel.RESPIN_LABEL,originalOption!=null&&originalOption.respin):null;
@@ -541,7 +542,15 @@ public class MainActivity extends Activity {
                     int pos=Math.max(0,entry.getSelectionStart()),end=Math.max(pos,entry.getSelectionEnd());entry.getText().replace(pos,end,"("+(tracking!=null&&selected(tracking)==1?"balance:":tracking!=null&&selected(tracking)==2?"quota:":"")+a+"-"+b+")");dlg.dismiss();
                 }catch(IllegalArgumentException e){error(e.getMessage());}});
             });
-            secondary(body,"Preview random result",()->{if(weighted)WheelModel.validateLabel(val(entry));else Templates.validate(val(entry));preview.setText(((Templates.hasTracked(val(entry))||Templates.hasQuota(val(entry)))?"Sample before limits: ":"Example: ")+Templates.expand(val(entry)));});
+            secondary(body,"Preview random result",()->{
+                if(weighted)WheelModel.validateLabel(val(entry));else Templates.validate(val(entry));
+                String sample=Templates.expand(val(entry));
+                if(weighted&&timerOption.isChecked()){
+                    long[] times=optionTime.values();long ms=WheelTimerLabel.draw(times[0],times[1],val(entry),Chance.RNG);
+                    sample=WheelTimerLabel.render(hideOptionTime.isChecked()?val(entry):sample,ms,hideOptionTime.isChecked());
+                }
+                preview.setText(((Templates.hasTracked(val(entry))||Templates.hasQuota(val(entry)))?"Sample before limits: ":"Example: ")+sample);
+            });
         }
         ScrollView sc=new ScrollView(this);sc.addView(body);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(sc).setNegativeButton(adding?"Done":"Cancel",null).setPositiveButton(adding?"Add":"Save",null).create();
